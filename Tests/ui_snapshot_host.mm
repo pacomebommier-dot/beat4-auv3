@@ -582,9 +582,13 @@
   assert([presetA.accessibilityValue isEqual:@"Absent"] && [presetB.accessibilityValue isEqual:@"Enregistré"]);
   [unit selectProgram:7];tick();
   assert([unit.transportSnapshot[@"selectedPC"] intValue]==7);
-  beat=4;const NSUInteger beforeRepeat=messages.count;tick();
+  assert([[unit songForProgram:7][@"steps"] intValue]==32);
+  const NSUInteger beforeRepeat=messages.count;
+  beat=4;tick();
+  assert(messages.count==beforeRepeat && [unit.transportSnapshot[@"selectedPC"] intValue]==7);
+  beat=8;tick();
   assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==-1);
-  assert([messages[beforeRepeat][@"bytes"] isEqual:(@[@207,@7])]);
+  assert(messages.count>beforeRepeat && [messages[beforeRepeat][@"bytes"] isEqual:(@[@207,@7])]);
   [@"PASS: 12 native UIKit renders, ACTIVE/SELECTED, grid colors, AUv3 MIDI anti-echo and Pitch Bend tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
   assert(!error);[unit deallocateRenderResources];
  } @catch(NSException *exception){
