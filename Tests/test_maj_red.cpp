@@ -16,7 +16,7 @@ int main() {
     assert(g.event(12, false, 4)==Action::Long);
     beat4::SetEngine s;
     s.slots[2]=6;
-    s.cursor=2;
+    s.cursor=0;
     s.activePosition=2;
     s.queuedPosition=4;
     s.program.active=6;

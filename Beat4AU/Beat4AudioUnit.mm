@@ -15,6 +15,7 @@
 #import "Beat4Set.hpp"
 #import "Beat4Journal.hpp"
 #import "Beat4Incidents.hpp"
+#import "Beat4LocalPresets.hpp"
 #import "Beat4Store.h"
 #import "Beat4Config.h"
 #include <mutex>
@@ -50,6 +51,7 @@ struct State {
     std::atomic<bool> uncertain{false},estimated{false};
     beat4::TransportPulse transportPulse;
     beat4::Journal journal;
+    std::array<std::atomic<uint8_t>, 64> localPresets{};
     beat4::IncidentHistory incidentTrace;
     beat4::IncidentAlerts incidentAlerts;
     std::atomic<double> incidentClock{0};
@@ -95,7 +97,7 @@ struct State {
     beat4::ProgramMemory memories;
     double lastTempoSent=0;
     std::atomic<bool> midiOutputConfigured{false};
-    State() {for(int i=0;i<128;++i){notes[i].store(-1);tempos[i].store(0);queues[i].store(0);cycleSteps[i].store(16);rampBars[i].store(-1);relaySettings[i].store(0);}}
+    State() {for(auto& status:localPresets)status.store(0);for(int i=0;i<128;++i){notes[i].store(-1);tempos[i].store(0);queues[i].store(0);cycleSteps[i].store(16);rampBars[i].store(-1);relaySettings[i].store(0);}}
 };
 // Stable, realtime-readable callback slots. Host callbacks are installed during
 // allocateRenderResources, which can occur after internalRenderBlock is queried.
@@ -434,7 +436,21 @@ Snapshot load(const State& s) noexcept {
                     {s->kickEnabled.store(e->parameter.value>=.5f);s->revision.fetch_add(1);}
                 continue;
             }
-            if(e->head.eventType!=AURenderEventMIDI || e->MIDI.length<1)continue;
+            const auto type=e->head.eventType;
+            if((type!=AURenderEventMIDI && type!=AURenderEventMIDISysEx) || e->MIDI.length<1)continue;
+            beat4::LocalPresetStatus localStatus{};
+            if(beat4::decodeLocalPresetStatus(e->MIDI.data,e->MIDI.length,localStatus)){
+                bool statusChanged=false;
+                for(std::size_t pc=0;pc<localStatus.size();++pc){
+                    if(s->localPresets[pc].load(std::memory_order_relaxed)!=localStatus[pc]){
+                        s->localPresets[pc].store(localStatus[pc],std::memory_order_relaxed);
+                        statusChanged=true;
+                    }
+                }
+                if(statusChanged)s->revision.fetch_add(1);
+                continue;
+            }
+            if(type!=AURenderEventMIDI)continue;
             beat4::IncidentMidi incident{};
             if(beat4::decodeIncident(e->MIDI.data,e->MIDI.length,incident)){
                 switch(incident.kind){
@@ -693,7 +709,9 @@ Snapshot load(const State& s) noexcept {
     const double projected=synced?beat4::displayBeat(s.beat,s.bpm,s.moving,age,s.bufferSeconds):s.beat;
     const double safeBeat=std::isfinite(projected) && std::abs(projected)<1e10?projected:0;
     const auto d=beat4::project(safeBeat,s.samplePosition,s.moving);
-    return @{@"hasRender":@(fresh),@"synced":@(synced),@"moving":@(s.moving),
+    const int presetPC=s.selected>=0?s.selected:s.pg;
+    const int localPresets=presetPC>=0&&presetPC<64?_state->localPresets[presetPC].load():0;
+    return @{@"localPresets":@(localPresets),@"hasRender":@(fresh),@"synced":@(synced),@"moving":@(s.moving),
              @"mode":@(s.mode),@"active":@(d.cell),@"fraction":@(d.fractional),
              @"bpm":@(s.bpm),@"bar":@(d.bar),@"numerator":@(s.numerator),
              @"denominator":@(s.denominator),@"pg":@(s.pg),

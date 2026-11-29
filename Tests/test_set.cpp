@@ -31,9 +31,42 @@ int main(){
  resetAfterExternal.pad(6,{true,false,0,0,4,128},m);
  resetAfterExternal.request(9,RequestOrigin::External,-1,{true,false,0,0,4,128},m);
  resetAfterExternal.reset();resetAfterExternal.play(h,m);assert(resetAfterExternal.queuedPosition==0);
- // Page selection retains historical cancellation when selecting ACTIVE.
- SetEngine page;page.program.active=3;page.request(6,RequestOrigin::Page,-1,h,m);
- page.request(3,RequestOrigin::Page,-1,h,m);assert(page.program.selected==-1);
+ // SET ON reanchors an old cursor on the current program, including while stopped.
+ for(bool moving : {false,true}){
+  const HostPosition position{true,moving,1,0,4,128};
+  SetEngine reanchor;reanchor.assign(0,6);reanchor.assign(2,3);reanchor.assign(4,7);
+  reanchor.cursor=0;reanchor.restartTerminal=true;reanchor.program.active=3;
+  reanchor.enable(true,position);
+  assert(reanchor.on&&reanchor.cursor==2&&reanchor.activePosition==2);
+  assert(reanchor.program.active==3&&reanchor.program.selected==-1);
+  const auto next=reanchor.play(position,m);
+  assert(moving?reanchor.program.selected==7:next.activated==7);
+ }
+ // A selected program in the set takes precedence over the one still playing.
+ SetEngine pending;pending.assign(0,3);pending.assign(2,7);pending.assign(4,9);
+ pending.program.active=3;pending.cursor=0;
+ const HostPosition playing{true,true,1,0,4,128};
+ pending.request(7,RequestOrigin::Page,-1,playing,m);
+ pending.enable(true,playing);
+ assert(pending.cursor==2&&pending.activePosition==0&&pending.program.selected==7);
+ pending.play(playing,m);assert(pending.program.selected==9&&pending.queuedPosition==4);
+ // An unmatched program leaves the historical cursor alone.
+ SetEngine outside;outside.assign(3,6);outside.cursor=3;outside.program.active=19;
+ outside.enable(true,playing);assert(outside.on&&outside.cursor==3&&outside.activePosition==-1);
+
+ // An explicit PAGE repeat reloads the active song in SET OFF only.
+ SetEngine page;page.program.active=3;
+ page.request(6,RequestOrigin::Page,-1,playing,m);
+ assert(page.request(3,RequestOrigin::Page,-1,playing,m).activated<0);
+ assert(page.program.selected==3&&page.program.active==3);
+ assert(page.advance({true,true,3.99,0,4,128},m).activated<0);
+ const auto reload=page.advance({true,true,4,4,4,128},m);
+ assert(reload.activated==3&&reload.sendPC&&reload.newCycle);
+ const auto stoppedReload=page.request(3,RequestOrigin::Page,-1,{true,false,4,4,4,128},m);
+ assert(stoppedReload.activated==3&&stoppedReload.sendPC&&stoppedReload.newCycle);
+ page.assign(0,3);page.enable(true,playing);
+ page.request(6,RequestOrigin::Page,-1,playing,m);
+ page.request(3,RequestOrigin::Page,-1,playing,m);assert(page.program.selected==-1);
  // Failed SET output keeps effective cursor and pending occurrence separate.
  SetEngine failed;failed.assign(0,3);failed.assign(1,7);failed.on=true;
  failed.play({true,false,0,0,4,128},m);

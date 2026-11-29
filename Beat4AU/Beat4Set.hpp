@@ -51,20 +51,32 @@ struct SetEngine {
  RequestOrigin beforeOrigin=RequestOrigin::None;
  int first() const noexcept {for(int i=0;i<kSetCount;++i)if(slots[i]>=0)return i;return -1;}
  int last() const noexcept {for(int i=kSetCount-1;i>=0;--i)if(slots[i]>=0)return i;return -1;}
- void toggleFromXone() noexcept {on=!on&&first()>=0;}
+ void toggleFromXone() noexcept {enable(!on);}
  void assign(int index,int pc) noexcept {
   if(index<0||index>=kSetCount||pc< -1||pc>=64)return;
   slots[index]=pc;if(first()<0)on=false;
  }
- void enable(bool value,const HostPosition& h) noexcept {
-  if(value&&!on&&cursor<0&&h.moving)
-   for(int i=0;i<kSetCount;++i)if(slots[i]>=0&&slots[i]==program.active){cursor=i;activePosition=i;reachedPosition=i;break;}
+ int positionFor(int pc,int preferred=-1) const noexcept {
+  if(pc<0)return -1;
+  if(preferred>=0&&preferred<kSetCount&&slots[preferred]==pc)return preferred;
+  for(int i=0;i<kSetCount;++i)if(slots[i]==pc)return i;
+  return -1;
+ }
+ void enable(bool value,const HostPosition& = {}) noexcept {
+  if(value&&!on){
+   const int playing=positionFor(program.active,activePosition);
+   const int selected=positionFor(program.selected,queuedPosition);
+   const int anchor=selected>=0?selected:playing;
+   if(anchor>=0){cursor=anchor;restartTerminal=false;}
+   if(playing>=0){activePosition=playing;reachedPosition=playing;}
+  }
   on=value&&first()>=0;
  }
  ProgramAction request(int pc,RequestOrigin source,int index,const HostPosition& h,const ProgramMemory& m) noexcept {
   if(pc<0||pc>=64)return {};
   origin=source;queuedPosition=source==RequestOrigin::Set?index:-1;
-  auto a=program.request(pc,source!=RequestOrigin::CircuitQueued,source==RequestOrigin::CircuitQueued,h,m,source==RequestOrigin::Set);
+  const bool repeatFromPage=source==RequestOrigin::Page&&!on&&pc==program.active;
+  auto a=program.request(pc,source!=RequestOrigin::CircuitQueued,source==RequestOrigin::CircuitQueued,h,m,source==RequestOrigin::Set||repeatFromPage);
   executed(a);return a;
  }
  ProgramAction pad(int index,const HostPosition& h,const ProgramMemory& m) noexcept {

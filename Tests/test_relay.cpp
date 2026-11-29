@@ -30,6 +30,10 @@ int main(){
   const auto layout=relayLayoutFor(width,height);const auto row=relayControlsFor(width,height);
   assert(layout.song.w>0&&layout.song.x+layout.song.w<layout.setToggle.x);
   assert(row.fade.x+row.fade.w<=width-width*.045+.1&&row.fade.y+row.fade.h<=height);
+  assert(row.save.x+row.save.w<row.presetA.x&&row.presetA.x+row.presetA.w<row.presetB.x);
+  assert(row.presetB.x+row.presetB.w<=width-width*.045+.1);
+  if(row.relay.y==row.presetB.y)assert(row.presetB.x+row.presetB.w<row.relay.x);
+  else assert(row.presetB.y+row.presetB.h<=row.relay.y);
  }
  h.moving=false;a=engine.request(2,true,false,h,m);assert(a.newCycle&&a.activated==2&&!h.moving);
  puts("RELAY settings, QUEUE boundary, echo suppression, transport and MIDI roundtrip PASS");

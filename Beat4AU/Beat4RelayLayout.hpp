@@ -13,15 +13,16 @@ inline Layout relayLayoutFor(double W,double H) noexcept {
  l.setToggle={right-setWidth-edit-8,y,setWidth,28};l.setEditor={right-edit,y,edit,28};l.song.w=std::max(0.,l.setToggle.x-12-l.song.x);
  return l;
 }
-struct RelayControls {Rect queue,steps,ramp,bars,save,relay,loop,fadeLabel,fade;double font=12;};
+struct RelayControls {Rect queue,steps,ramp,bars,save,presetA,presetB,relay,loop,fadeLabel,fade;double font=12;};
 inline RelayControls relayControlsFor(double W,double H) noexcept {
  const auto l=relayLayoutFor(W,H);RelayControls r;const double m=W*.045,f=std::clamp(W*.0125,12.,18.);
- r.font=f;const double core=20.8*f,extra=15.55*f,gap=1.85*f;const bool wrap=core+gap+extra>W-2*m;
+ r.font=f;const double core=23.65*f,extra=15.55*f,gap=1.85*f;const bool wrap=core+gap+extra>W-2*m;
  const double row=1.7*f;double y=l.modeControl.y;
  y=std::min(y,H-8-(wrap?2*row+.8*f:row));
  double x=m;r.queue={x,y,3.65*f,row};x+=4.3*f;r.steps={x,y,5*f,row};x+=6.3*f;
  r.ramp={x,y,3.85*f,row};x+=3.85*f;r.bars={x,y+.1*f,2.7*f,1.5*f};x+=3.55*f;r.save={x,y,2.8*f,row};
- x=wrap?m:x+2.8*f+gap;if(wrap)y+=row+.8*f;
+ x+=3.4*f;r.presetA={x,y,f,row};x+=1.25*f;r.presetB={x,y,f,row};
+ x=wrap?m:x+f+gap;if(wrap)y+=row+.8*f;
  r.relay={x,y,3.7*f,row};x+=4.55*f;r.loop={x,y+.1*f,2.7*f,1.5*f};x+=3.55*f;
  r.fadeLabel={x,y,3.7*f,row};x+=4.55*f;r.fade={x,y+.1*f,2.7*f,1.5*f};return r;
 }

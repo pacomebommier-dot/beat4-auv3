@@ -559,6 +559,32 @@
   [attempts.lastObject getBytes:wire.bytes.data() length:67];decoded=beat4::decodeRelayMessage(wire);assert(decoded.kind==2&&std::abs(decoded.effectiveBeat-(9+64./24000))<1e-9);
   const NSUInteger beforeEcho=attempts.count;confirmation.head.eventSampleTime=AUEventSampleTimeImmediate;deliveryInput=&confirmation;deliveryTick();deliveryInput=nullptr;assert(attempts.count==beforeEcho);
   [deliveryUnit deallocateRenderResources];
+
+  // Local preset witnesses describe the selected PCH, including while it is queued.
+  moving=NO;beat=0;[unit setEnabled:NO];[unit selectProgram:7];tick();
+  assert(unit.currentProgram==7);
+  alignas(AURenderEvent) uint8_t presetEventStorage[sizeof(AURenderEvent)+28]{};
+  auto *presetEvent=new (presetEventStorage) AURenderEvent{};
+  presetEvent->head.eventType=AURenderEventMIDISysEx;
+  presetEvent->MIDI.length=28;
+  uint8_t localFlags[28]{0xF0,0x7D,66,52,2};
+  localFlags[7]=(1<<2)|(2<<4); // PCH 7: preset 1 only. PCH 8: preset 8 only.
+  localFlags[27]=0xF7;
+  std::memcpy(reinterpret_cast<uint8_t*>(presetEvent)+offsetof(AUMIDIEvent,data),localFlags,sizeof(localFlags));
+  const NSUInteger beforePresetStatus=messages.count;
+  input=presetEvent;tick();input=nullptr;
+  assert(messages.count==beforePresetStatus && [unit.transportSnapshot[@"localPresets"] intValue]==1);
+  [vc updateDisplay:nil];
+  UILabel *presetA=[vc valueForKey:@"presetA"],*presetB=[vc valueForKey:@"presetB"];
+  assert([presetA.accessibilityValue isEqual:@"Enregistré"] && [presetB.accessibilityValue isEqual:@"Absent"]);
+  moving=YES;beat=1;tick();[unit selectProgram:8];tick();[vc updateDisplay:nil];
+  assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==8);
+  assert([presetA.accessibilityValue isEqual:@"Absent"] && [presetB.accessibilityValue isEqual:@"Enregistré"]);
+  [unit selectProgram:7];tick();
+  assert([unit.transportSnapshot[@"selectedPC"] intValue]==7);
+  beat=4;const NSUInteger beforeRepeat=messages.count;tick();
+  assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==-1);
+  assert([messages[beforeRepeat][@"bytes"] isEqual:(@[@207,@7])]);
   [@"PASS: 12 native UIKit renders, ACTIVE/SELECTED, grid colors, AUv3 MIDI anti-echo and Pitch Bend tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
   assert(!error);[unit deallocateRenderResources];
  } @catch(NSException *exception){

@@ -127,6 +127,7 @@ static UIColor *circuitColor(NSInteger index){
 @property(nonatomic,strong)UIButton *kickButton,*noteButton,*songButton,*bpmButton;
 @property(nonatomic,strong)UIButton *playButton,*queueButton,*saveButton,*incidentButton;
 @property(nonatomic,strong)UISegmentedControl *modeControl;
+@property(nonatomic,strong)UILabel *presetA,*presetB;
 @property(nonatomic,strong)UIButton *setButton,*setEditButton,*rampToggle,*rampDuration,*relayToggle,*relayDuration,*relayFadeLabel,*relayFade;
 @property(nonatomic,strong)UILabel *hostBPM;
 @property(nonatomic,assign)NSInteger shownRampProgram,shownRampBars,shownRelayProgram;
@@ -257,6 +258,14 @@ static UIColor *circuitColor(NSInteger index){
     _saveButton=[self makeButton:@"SAVE" size:10];
     [_saveButton setTitleColor:RGB(190,234,178) forState:UIControlStateNormal];
     [_saveButton addTarget:self action:@selector(saveRamp:) forControlEvents:UIControlEventTouchUpInside];
+    _presetA=[UILabel new];_presetB=[UILabel new];
+    _presetA.text=@"A";_presetB.text=@"B";
+    _presetA.accessibilityLabel=@"Preset 1 local";_presetB.accessibilityLabel=@"Preset 8 local";
+    for(UILabel *indicator in @[_presetA,_presetB]){
+        indicator.textAlignment=NSTextAlignmentCenter;
+        indicator.isAccessibilityElement=YES;
+        [self.view addSubview:indicator];
+    }
     _relayToggle=[self makeButton:@"RELAY" size:12];
     [_relayToggle addTarget:self action:@selector(toggleRelay:) forControlEvents:UIControlEventTouchUpInside];
     _relayDuration=[self makeButton:@"1" size:12];_relayFadeLabel=[self makeButton:@"FONDU" size:12];_relayFadeLabel.userInteractionEnabled=NO;
@@ -321,6 +330,8 @@ static UIColor *circuitColor(NSInteger index){
     _modeControl.transform=CGAffineTransformMakeScale(controlScale,controlScale);
     _rampToggle.frame=frame(controls.ramp);
     _rampDuration.frame=frame(controls.bars);_saveButton.frame=frame(controls.save);
+    _presetA.frame=frame(controls.presetA);_presetB.frame=frame(controls.presetB);
+    _presetA.font=Mono(size);_presetB.font=Mono(size);
     _relayToggle.frame=frame(controls.relay);_relayDuration.frame=frame(controls.loop);
     _relayFadeLabel.frame=frame(controls.fadeLabel);_relayFade.frame=frame(controls.fade);
     for(UIButton *button in @[_rampToggle,_rampDuration,_saveButton,_relayToggle,_relayDuration,_relayFadeLabel,_relayFade])button.titleLabel.font=Mono(size);
@@ -454,6 +465,11 @@ static UIColor *circuitColor(NSInteger index){
     NSInteger pg=[state[@"pg"] integerValue];
     NSDictionary *song=[self.unit songForProgram:pg];
     NSInteger selected=[state[@"selectedPC"] integerValue];
+    const int presets=[state[@"localPresets"] intValue];
+    _presetA.textColor=(presets&1)?RGB(190,234,178):RGB(110,120,111);
+    _presetB.textColor=(presets&2)?RGB(190,234,178):RGB(110,120,111);
+    _presetA.accessibilityValue=(presets&1)?@"Enregistré":@"Absent";
+    _presetB.accessibilityValue=(presets&2)?@"Enregistré":@"Absent";
     NSString *active=pg<0?@"ACTIVE —":[NSString stringWithFormat:@"ACTIVE PC %02ld%@",(long)pg+1,[state[@"estimated"] boolValue]?@" (estimé)":@""];
     NSString *pending=selected<0?@"":[NSString stringWithFormat:@" · SELECTED %02ld%@",(long)selected+1,[state[@"uncertain"] boolValue]?@" PHASE ?":@""];
     const int steps=[song[@"steps"] intValue]==32?32:16;
