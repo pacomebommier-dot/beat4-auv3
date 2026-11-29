@@ -7,6 +7,19 @@ inline bool xonePlayEvent(uint8_t status,uint8_t note,uint8_t velocity,bool& pre
  if(note!=12 || (status!=0x9E&&status!=0x8E))return false;
  pressed=status==0x9E&&velocity>0;return true;
 }
+// XONE K2 BASE 4.3, physical channel 15, with layers disabled.
+inline constexpr uint8_t xoneRampNote=26, xoneRampAmberNote=xoneRampNote+36;
+inline bool xoneRampPress(uint8_t status,uint8_t note,uint8_t velocity) noexcept {
+ return status==0x9E&&note==xoneRampNote&&velocity>0;
+}
+// Saved settings use the draft layout, with 64 for a named song without a duration.
+inline int xoneRampActivation(int pc,int saved,int draft) noexcept {
+ if(pc<0||saved==0)return 0;
+ const int settings=((draft>>6)-1==pc)?(draft&63):(saved&63);
+ if(settings&1)return 0;
+ const int bars=(settings>>1)-1;
+ return ((pc+1)<<6)|(((bars<0?4:bars)+1)<<1)|1;
+}
 enum class RequestOrigin { None, Set, Page, External, CircuitQueued };
 enum class Gesture { None, Short, Long };
 // Technical default matches UIKit's existing long-press recognizer (0.5s).

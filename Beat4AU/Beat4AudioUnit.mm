@@ -47,6 +47,17 @@ struct State {
     std::atomic<uint64_t> relaySent{0},relayTransitions{0},relayFailures{0},relayCanceled{0},relayDropped{0};std::atomic<int> relayStatus{0};
     uint32_t relayLastSettings=~uint32_t(0);bool relayLastMoving=false,relayLastValid=false;double relayLastBeat=-1e20,relayLastOrigin=-1e20;
     std::atomic<int> draftRamp{0};
+    std::array<std::atomic<int>,64> xoneRampSettings{};
+    int xoneRampShown=-1;
+    int xoneRampDraft(int pc,int draft) const noexcept {
+        return pc<0?0:beat4::xoneRampActivation(pc,xoneRampSettings[pc].load(),draft);
+    }
+    void updateXoneRampSettings(int pc,NSDictionary *song) noexcept {
+        const int bars=std::clamp(beat4::songRampBars(song),-1,20);
+        // Zero is reserved for an unnamed song.
+        xoneRampSettings[pc].store(beat4::namedSong(song)
+            ? (bars<0?64:((bars+1)<<1)|int(beat4::songRampEnabled(song))) : 0);
+    }
     std::atomic<int> draftSteps{16}, localPC{-1}, selectedPC{-1}, transportRequest{-1};
     std::atomic<bool> uncertain{false},estimated{false};
     beat4::TransportPulse transportPulse;
@@ -208,6 +219,7 @@ Snapshot load(const State& s) noexcept {
         s->queues[pc].store([entry[@"queue"] intValue]);
         s->cycleSteps[pc].store([entry[@"steps"] intValue]==32?32:16);
         s->rampBars[pc].store(beat4::songTempoRamp(entry));
+        s->updateXoneRampSettings(pc,entry);
         s->relaySettings[pc].store(beat4::packRelaySettings(beat4::songRelaySettings(entry)));
     }];
     NSDictionary *savedSet=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"beat4.set.v1"];
@@ -267,6 +279,7 @@ Snapshot load(const State& s) noexcept {
     _state->xone.cancel();
     _state->xoneSet.cancel();
     _state->xoneRedShown=-2;
+    _state->xoneRampShown=-1;
     _state->presetActiveSent=-2;
     _state->presetQueuedSent=-2;
     _state->presetStateSentAt=-1;
@@ -477,6 +490,17 @@ Snapshot load(const State& s) noexcept {
                 s->transportPulse.receive(e->MIDI.data[0]);
                 continue;
             }
+            if(e->MIDI.length==3 && beat4::xoneRampPress(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2])){
+                int draft=s->draftRamp.load();
+                const int next=s->xoneRampDraft(s->engine.active,draft);
+                if(next && s->draftRamp.compare_exchange_strong(draft,next)){
+                    loadRampDraft();
+                    s->revision.fetch_add(1);
+                    if(moving)
+                        apply(s->engine.applyTempo(position,s->memories,((next&63)>>1)-1));
+                }
+                continue;
+            }
             bool xonePressed=false;
             const bool xoneNote=e->MIDI.length==3 && beat4::xonePlayEvent(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2],xonePressed);
             const bool majNote=e->MIDI.length==3 && e->MIDI.data[1]==31 &&
@@ -620,6 +644,12 @@ Snapshot load(const State& s) noexcept {
             }
         }
         if(midiOut){
+            const bool showRamp=s->xoneRampDraft(s->engine.active,s->draftRamp.load())!=0;
+            if(s->xoneRampShown!=showRamp){
+                const uint8_t bytes[3]={static_cast<uint8_t>(showRamp?0x9E:0x8E),
+                    beat4::xoneRampAmberNote,static_cast<uint8_t>(showRamp?127:0)};
+                if(midiOut(sampleTime,3,3,bytes)==noErr)s->xoneRampShown=showRamp;
+            }
             const auto message=s->transportPulse.next();
             if(message.length){
                 const auto status=midiOut(sampleTime,message.cable,message.length,message.bytes.data());
@@ -838,6 +868,7 @@ Snapshot load(const State& s) noexcept {
                 _state->queues[pc].store([entry[@"queue"] intValue]);
                 _state->cycleSteps[pc].store([entry[@"steps"] intValue]==32?32:16);
                 _state->rampBars[pc].store(beat4::songTempoRamp(entry));
+                _state->updateXoneRampSettings(pc,entry);
                 _state->relaySettings[pc].store(beat4::packRelaySettings(beat4::songRelaySettings(entry)));
             }
             beat4::writeSongStore(NSUserDefaults.standardUserDefaults,[_songCache copy]);
@@ -903,6 +934,7 @@ Snapshot load(const State& s) noexcept {
     _state->queues[pg].store([song[@"queue"] intValue]);
     _state->cycleSteps[pg].store([song[@"steps"] intValue]==32?32:16);
     _state->rampBars[pg].store(beat4::songTempoRamp(song));
+    _state->updateXoneRampSettings((int)pg,song);
     _state->relaySettings[pg].store(beat4::packRelaySettings(beat4::songRelaySettings(song)));
 
     }

@@ -28,4 +28,18 @@ int main() {
     assert(!s.on && s.program.selected==8);
     assert(beat4::redLedNote(false,false)==-1 && beat4::redLedNote(false,true)==-1);
     assert(beat4::redLedNote(true,false)==16 && beat4::redLedNote(true,true)==12);
+    assert(beat4::xoneRampPress(0x9E,26,127));
+    assert(!beat4::xoneRampPress(0x8E,26,0));
+    assert(!beat4::xoneRampPress(0x9E,26,0));
+    assert(!beat4::xoneRampPress(0x9E,27,127));
+    assert(!beat4::xoneRampPress(0x90,26,127));
+    assert(beat4::xoneRampActivation(7,0,0)==0);
+    assert(beat4::xoneRampActivation(7,64,0)==((8<<6)|11));
+    assert(beat4::xoneRampActivation(7,9,0)==0);
+    const int enabled=beat4::xoneRampActivation(7,10,0);
+    assert(enabled==((8<<6)|11));
+    assert(beat4::xoneRampActivation(7,10,enabled)==0);
+    assert(beat4::xoneRampActivation(7,12,0)==((8<<6)|13));
+    assert(beat4::xoneRampActivation(7,10,(8<<6)|4)==((8<<6)|5));
+    assert(beat4::xoneRampActivation(7,10,(9<<6)|5)==enabled);
 }
