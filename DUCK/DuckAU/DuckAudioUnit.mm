@@ -35,7 +35,7 @@ bool stereoFloat(AVAudioFormat *format) {
     NSArray<AVAudioPCMBuffer *> *_scratch;
     AUHostTransportStateBlock _transport;
     AUParameterTree *_parameters;
-    std::atomic<float> _depth{0}, _reduction{0}, _kickPeak{0};
+    std::atomic<float> _depth, _reduction, _kickPeak;
     duck::Render _render;
 }
 
@@ -44,6 +44,8 @@ bool stereoFloat(AVAudioFormat *format) {
     self = [super initWithComponentDescription:desc options:options error:error];
     if (!self) return nil;
     _depth.store(0);
+    _reduction.store(0);
+    _kickPeak.store(0);
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:48000 channels:2];
     _mix = [[AUAudioUnitBus alloc] initWithFormat:format error:error];
     if (!_mix) return nil;

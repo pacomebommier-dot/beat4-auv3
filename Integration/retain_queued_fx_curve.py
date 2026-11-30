@@ -4,7 +4,11 @@ import plistlib
 import sys
 from pathlib import Path
 
-source, destination = map(Path, sys.argv[1:])
+args = sys.argv[1:]
+duck_prep = bool(args and args[0] == "--duck-prep")
+if duck_prep:
+    args.pop(0)
+source, destination = map(Path, args)
 data = source.read_bytes()
 if hashlib.sha256(data).hexdigest() != "466b482da0e7c94f087bc161c1ea304eed95115489f5251f3aad958501c23985":
     raise SystemExit("Expected the confirmed AUM 15.34 iPad export")
@@ -119,16 +123,17 @@ patched += """
   endif
 @End
 """
-# Keep the original DRY/WET fader messages. Send ducking to a separate strip.
-patched = edit(patched, "  lastWet = -1", """  lastWet = -1
+if not duck_prep:
+    # Keep the original DRY/WET fader messages. Send ducking to a separate strip.
+    patched = edit(patched, "  lastWet = -1", """  lastWet = -1
   duckWord = 16383
   duckTimeout = 0""")
-patched = edit(patched, "\n@OnHostStop\n", """
+    patched = edit(patched, "\n@OnHostStop\n", """
 @OnHostStop
   duckTimeout = 0
   Call @DuckUnity
 """)
-patched = edit(patched, "  if MIDICommand = 224 and MIDIChannel = 0", """  if MIDICommand = 224 and MIDIChannel = 1
+    patched = edit(patched, "  if MIDICommand = 224 and MIDIChannel = 0", """  if MIDICommand = 224 and MIDIChannel = 1
     if HostRunning = 1
       duckAmount = (MIDIByte2 + 128 * MIDIByte3) / 16383
       duckTarget = Round ((Sqrt (1 - duckAmount)) * 16383)
@@ -141,7 +146,7 @@ patched = edit(patched, "  if MIDICommand = 224 and MIDIChannel = 0", """  if MI
     Exit
   endif
   if MIDICommand = 224 and MIDIChannel = 0""")
-patched = edit(patched, "\n@OnTimer\n", """
+    patched = edit(patched, "\n@OnTimer\n", """
 @OnTimer
   if duckTimeout > 0
     duckTimeout = duckTimeout - 1
@@ -150,7 +155,7 @@ patched = edit(patched, "\n@OnTimer\n", """
     endif
   endif
 """)
-patched += """
+    patched += """
 @DuckUnity
   if duckWord <> 16383
     SendMIDIPitchbend 10, 16383
@@ -217,54 +222,55 @@ circuit += """
 @End
 """
 objects[circuit_index] = circuit.encode("utf-8") if isinstance(circuit_original, bytes) else circuit
-# Bus C was unused in the confirmed export. Keep BUS FINAL and the kick on A.
-uid = plistlib.UID
+if not duck_prep:
+    # Bus C was unused in the confirmed export. Keep BUS FINAL and the kick on A.
+    uid = plistlib.UID
 
-def append(value):
-    objects.append(value)
-    return uid(len(objects) - 1)
+    def append(value):
+        objects.append(value)
+        return uid(len(objects) - 1)
 
-def with_key(record, key, value):
-    position = next(i for i, entry in enumerate(record["NS.keys"]) if objects[entry.data] == key)
-    entries = list(record["NS.objects"])
-    entries[position] = value
-    return dict(record, **{"NS.objects": entries})
+    def with_key(record, key, value):
+        position = next(i for i, entry in enumerate(record["NS.keys"]) if objects[entry.data] == key)
+        entries = list(record["NS.objects"])
+        entries[position] = value
+        return dict(record, **{"NS.objects": entries})
 
-duck_bus = 2
-duck_index = 5
-unity = uid(2191)
-duck_name = append("SIDECHAIN")
-assert objects[unity.data] == .7071067690849304
-assert objects[1045]["busIndex"] == objects[1105]["busIndex"] == objects[1036]["busIndex"] == 0
-assert objects[1102]["busIndex"] == 1
-assert not any(isinstance(obj, dict) and obj.get("busIndex") == duck_bus for obj in objects)
-objects[1840] = with_key(objects[1840], "customName", duck_name)
-for node in (1045, 1105):
-    objects[node] = dict(objects[node], busIndex=duck_bus)
-duck_source = append(dict(objects[1249], busIndex=duck_bus))
-duck_destination = append(dict(objects[1036]))
-duck_strip = append(dict(objects[52], index=duck_index, title=duck_name, nodeCount=2,
-                         faderLevel=objects[unity.data], navCollapsed=False))
-duck_nodes = append(dict(objects[1248], **{"NS.objects": [duck_source, duck_destination]}))
-for collection, item in ((41, duck_strip), (55, duck_nodes)):
-    objects[collection] = dict(objects[collection], **{"NS.objects": objects[collection]["NS.objects"] + [item]})
+    duck_bus = 2
+    duck_index = 5
+    unity = uid(2191)
+    duck_name = append("SIDECHAIN")
+    assert objects[unity.data] == .7071067690849304
+    assert objects[1045]["busIndex"] == objects[1105]["busIndex"] == objects[1036]["busIndex"] == 0
+    assert objects[1102]["busIndex"] == 1
+    assert not any(isinstance(obj, dict) and obj.get("busIndex") == duck_bus for obj in objects)
+    objects[1840] = with_key(objects[1840], "customName", duck_name)
+    for node in (1045, 1105):
+        objects[node] = dict(objects[node], busIndex=duck_bus)
+    duck_source = append(dict(objects[1249], busIndex=duck_bus))
+    duck_destination = append(dict(objects[1036]))
+    duck_strip = append(dict(objects[52], index=duck_index, title=duck_name, nodeCount=2,
+                             faderLevel=objects[unity.data], navCollapsed=False))
+    duck_nodes = append(dict(objects[1248], **{"NS.objects": [duck_source, duck_destination]}))
+    for collection, item in ((41, duck_strip), (55, duck_nodes)):
+        objects[collection] = dict(objects[collection], **{"NS.objects": objects[collection]["NS.objects"] + [item]})
 
-# Use the same AUM volume mapping and unity endpoint as the existing DRY/WET.
-volume_map = with_key(objects[2188], "channel", append(10))
-duck_controls = append({
-    "NS.keys": [uid(2039), uid(2175)],
-    "NS.objects": [uid(2187), append(volume_map)],
-    "$class": uid(188),
-})
-duck_midi_channel = append({
-    "NS.keys": [uid(2039), uid(2111)],
-    "NS.objects": [uid(2192), duck_controls],
-    "$class": uid(188),
-})
-objects[2098] = dict(objects[2098], **{
-    "NS.keys": objects[2098]["NS.keys"] + [append("chan5")],
-    "NS.objects": objects[2098]["NS.objects"] + [duck_midi_channel],
-})
+    # Use the same AUM volume mapping and unity endpoint as the existing DRY/WET.
+    volume_map = with_key(objects[2188], "channel", append(10))
+    duck_controls = append({
+        "NS.keys": [uid(2039), uid(2175)],
+        "NS.objects": [uid(2187), append(volume_map)],
+        "$class": uid(188),
+    })
+    duck_midi_channel = append({
+        "NS.keys": [uid(2039), uid(2111)],
+        "NS.objects": [uid(2192), duck_controls],
+        "$class": uid(188),
+    })
+    objects[2098] = dict(objects[2098], **{
+        "NS.keys": objects[2098]["NS.keys"] + [append("chan5")],
+        "NS.objects": objects[2098]["NS.objects"] + [duck_midi_channel],
+    })
 
 output = plistlib.dumps(archive, fmt=plistlib.FMT_BINARY, sort_keys=False)
 verified = plistlib.loads(output)
@@ -272,7 +278,9 @@ baseline = plistlib.loads(data)
 before = baseline["$objects"]
 after = verified["$objects"]
 changed = {i for i, (old, new) in enumerate(zip(before, after)) if old != new}
-allowed = {index, circuit_index, 41, 55, 1045, 1105, 1840, 2098}
+allowed = {index, circuit_index}
+if not duck_prep:
+    allowed.update({41, 55, 1045, 1105, 1840, 2098})
 if changed != allowed or verified["$top"] != baseline["$top"] or verified != archive:
     raise SystemExit(f"Unexpected archive changes: {changed ^ allowed}")
 with destination.open("xb") as target:
