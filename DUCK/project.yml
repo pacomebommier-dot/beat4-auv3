@@ -21,6 +21,8 @@ targets:
       path: DuckApp/Info.plist
       properties:
         CFBundleDisplayName: DUCK
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
     dependencies:
       - target: DuckAU
@@ -42,6 +44,8 @@ targets:
       path: DuckAU/Info.plist
       properties:
         CFBundleDisplayName: DUCK
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.AudioUnit-UI
           NSExtensionPrincipalClass: DuckViewController
