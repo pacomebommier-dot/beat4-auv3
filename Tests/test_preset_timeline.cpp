@@ -30,4 +30,19 @@ int main() {
     timing.activate(11, 34, 42);
     assert(timing.progress(34) == 0);
     assert(timing.progress(38) == 8191);
+
+    // Loss of host information alone is not an observed STOP.
+    timing.observeTransport(false, false);
+    assert(timing.progress(38) == 8191);
+    timing.observeTransport(true, false);
+    assert(timing.progress(38) == -1);
+    timing.observeTransport(true, true);
+    assert(timing.progress(38) == -1);
+
+    timing.queue(12, 40, 48);
+    timing.observeTransport(true, false);
+    assert(timing.progress(44) == -1);
+    timing.queue(13, 44, 52);
+    assert(timing.progress(44) == 0);
+    assert(timing.progress(48) == 8191);
 }

@@ -31,6 +31,11 @@ public:
 
     void reset() noexcept { *this = {}; }
 
+    void observeTransport(bool known, bool moving) noexcept {
+        if (known && !moving)
+            reset();
+    }
+
     int progress(double beat) const noexcept {
         if (target < 0)
             return -1;

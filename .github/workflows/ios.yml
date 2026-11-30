@@ -59,14 +59,40 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -a "$RUNNER_TEMP/Beat4DerivedData/Build/Products/Release-iphoneos/BEAT4.app" "$RUNNER_TEMP/Payload/"
-          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/001_V0.5.32_BEAT_IPA.ipa" Payload)
-          python3 Tools/verify_ipa.py 001_V0.5.32_BEAT_IPA.ipa --version 0.5.32 --build 32
-          python3 Tools/verify_icon_package.py 001_V0.5.32_BEAT_IPA.ipa --version 0.5.32 --build 32
-          shasum -a 256 001_V0.5.32_BEAT_IPA.ipa > BEAT4_R10_IPA_SHA256.txt
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/001_V0.5.33_BEAT_IPA.ipa" Payload)
+          python3 Tools/verify_ipa.py 001_V0.5.33_BEAT_IPA.ipa --version 0.5.33 --build 33
+          python3 Tools/verify_icon_package.py 001_V0.5.33_BEAT_IPA.ipa --version 0.5.33 --build 33
+          shasum -a 256 001_V0.5.33_BEAT_IPA.ipa > BEAT4_R10_IPA_SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BEAT4-V0-5-32-UNSIGNED-IPA
+          name: BEAT4-V0-5-33-UNSIGNED-IPA
           path: |
-            001_V0.5.32_BEAT_IPA.ipa
+            001_V0.5.33_BEAT_IPA.ipa
             BEAT4_R10_IPA_SHA256.txt
+          if-no-files-found: error
+  duck-ios-build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test DUCK audio core
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror DUCK/Tests/render.cpp -o "$RUNNER_TEMP/duck-test"
+          "$RUNNER_TEMP/duck-test"
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd DUCK
+          xcodegen generate
+      - name: Build and package unsigned DUCK
+        run: |
+          xcodebuild -project DUCK/DUCK.xcodeproj -scheme DuckApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DuckDerived" CODE_SIGNING_ALLOWED=NO build
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -a "$RUNNER_TEMP/DuckDerived/Build/Products/Release-iphoneos/DUCK.app" "$RUNNER_TEMP/Payload/"
+          test -d "$RUNNER_TEMP/Payload/DUCK.app/PlugIns/DuckAU.appex"
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/007_V0.1.1_DUCK_IPA.ipa" Payload)
+          shasum -a 256 007_V0.1.1_DUCK_IPA.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DUCK-V0-1-1-UNSIGNED-IPA
+          path: 007_V0.1.1_DUCK_IPA.ipa
           if-no-files-found: error

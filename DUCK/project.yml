@@ -1,0 +1,61 @@
+name: DUCK
+options:
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    CLANG_ENABLE_OBJC_ARC: YES
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "2"
+targets:
+  DuckApp:
+    type: application
+    platform: iOS
+    sources: [DuckApp]
+    settings:
+      PRODUCT_NAME: DUCK
+      PRODUCT_BUNDLE_IDENTIFIER: com.b4mt.duck
+    info:
+      path: DuckApp/Info.plist
+      properties:
+        CFBundleDisplayName: DUCK
+        UILaunchScreen: {}
+    dependencies:
+      - target: DuckAU
+        embed: true
+  DuckAU:
+    type: app-extension
+    platform: iOS
+    sources: [DuckAU]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.b4mt.duck.au
+      APPLICATION_EXTENSION_API_ONLY: YES
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreAudioKit.framework
+      - sdk: UIKit.framework
+    info:
+      path: DuckAU/Info.plist
+      properties:
+        CFBundleDisplayName: DUCK
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.AudioUnit-UI
+          NSExtensionPrincipalClass: DuckViewController
+          NSExtensionAttributes:
+            AudioComponents:
+              - name: "B4MT: DUCK"
+                description: Atténuation du mix par le kick
+                manufacturer: B4MT
+                subtype: duk1
+                type: aumf
+                sandboxSafe: true
+                tags: [Effects]
+                version: 1
+schemes:
+  DuckApp:
+    build:
+      targets:
+        DuckApp: all

@@ -79,6 +79,7 @@ public:
   if(!valid(h)||active<0)return {};
   return {-1,false,beginTempo(h,m.bpm[active],bars)};
  }
+ bool tempoRamping() const noexcept {return ramp;}
  void stopTempo() noexcept {ramp=false;}
  double queuedBoundary() const noexcept {return due;}
 private:

@@ -15,6 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)saveSongBPM:(double)bpm;
 - (void)saveSongBPM:(double)bpm program:(NSInteger)pg;
 - (void)saveSongSubNote:(NSInteger)note;
+- (BOOL)loadKickWAV:(NSURL *)url;
+- (void)resetKickWAV;
 - (void)setKickLevel:(float)level;
 - (void)setKickEnabled:(BOOL)enabled;
 - (NSArray *)diagnosticLog;

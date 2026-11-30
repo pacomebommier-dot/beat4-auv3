@@ -140,6 +140,8 @@ static UIColor *circuitColor(NSInteger index){
 @property(nonatomic,strong)NSMutableArray<UIButton*> *pads;
 @property(nonatomic,assign)NSInteger page,editedPC;
 @property(nonatomic,strong)UISlider *levelSlider;
+@property(nonatomic,strong)UIButton *kickMenuButton;
+@property(nonatomic,weak)UIDocumentPickerViewController *kickPicker;
 @property(nonatomic,assign)NSInteger seenPG;
 @property(nonatomic,assign)double bpmDragStart,bpmDragTarget;
 @property(nonatomic,assign)CGFloat bpmDragOriginX;
@@ -222,6 +224,11 @@ static UIColor *circuitColor(NSInteger index){
     [_levelSlider addTarget:self action:@selector(levelChanged:) forControlEvents:UIControlEventValueChanged];
     [self.view addSubview:_levelSlider];
     _levelSlider.accessibilityLabel=@"Kick level";
+    _kickMenuButton=[self makeButton:@"▾" size:14];
+    _kickMenuButton.accessibilityLabel=@"Choisir le sample du kick";
+    _kickMenuButton.showsMenuAsPrimaryAction=YES;
+    [self.view addSubview:_kickMenuButton];
+    [self refreshKickMenu];
     _songButton=[self makeButton:@"UNKNOWN" size:20];
     [_songButton addTarget:self action:@selector(editSong:) forControlEvents:UIControlEventTouchUpInside];
     _bpmButton=[self makeButton:@"--- BPM" size:27];
@@ -295,7 +302,11 @@ static UIColor *circuitColor(NSInteger index){
     _subLabel.frame=frame(l.subLabel);_subLabel.font=Mono(l.subSize);
     _noteButton.frame=frame(l.subValue);_noteButton.titleLabel.font=Mono(l.noteSize);
     _levelLabel.frame=frame(l.levelLabel);_levelLabel.font=Mono(l.levelSize);
-    _levelSlider.frame=frame(l.levelSlider);
+    CGRect kickSlider=frame(l.levelSlider);
+    const CGFloat menuWidth=MIN(36.,CGRectGetWidth(kickSlider)*.24);
+    kickSlider.size.width-=menuWidth;
+    _levelSlider.frame=kickSlider;
+    _kickMenuButton.frame=CGRectMake(CGRectGetMaxX(kickSlider),CGRectGetMinY(kickSlider),menuWidth,CGRectGetHeight(kickSlider));
     // Match the visible capital-letter center to the slider track center.
     // UIKit centers line boxes; differing font sizes otherwise float vertically.
     const CGFloat rowCenter=l.portrait?CGRectGetMidY(frame(l.kick)):CGRectGetMidY(_levelSlider.frame);
@@ -356,6 +367,25 @@ static UIColor *circuitColor(NSInteger index){
     _noteButton.menu=[UIMenu menuWithChildren:actions];
     _noteButton.showsMenuAsPrimaryAction=YES;
 }
+- (void)refreshKickMenu {
+    __weak Beat4ViewController *weakSelf=self;
+    UIAction *load=[UIAction actionWithTitle:@"Charger un WAV…" image:nil identifier:nil handler:^(__kindof UIAction *action){
+        (void)action;
+        Beat4ViewController *owner=weakSelf;
+        if(!owner)return;
+        UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]
+            initWithDocumentTypes:@[@"com.microsoft.waveform-audio"] inMode:UIDocumentPickerModeImport];
+        owner.kickPicker=picker;
+        picker.delegate=owner;
+        picker.allowsMultipleSelection=NO;
+        [owner presentViewController:picker animated:YES completion:nil];
+    }];
+    UIAction *reset=[UIAction actionWithTitle:@"Revenir au kick d’origine" image:nil identifier:nil handler:^(__kindof UIAction *action){
+        (void)action;
+        [weakSelf.unit resetKickWAV];
+    }];
+    _kickMenuButton.menu=[UIMenu menuWithChildren:@[load,reset]];
+}
 - (void)configurationMessage:(NSString*)message {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"SONGS / SET" message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
@@ -377,7 +407,16 @@ static UIColor *circuitColor(NSInteger index){
     [self presentViewController:menu animated:YES completion:nil];
 }
 - (void)documentPicker:(UIDocumentPickerViewController*)controller didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
-    (void)controller;NSURL *url=urls.firstObject;if(!url)return;
+    NSURL *url=urls.firstObject;if(!url)return;
+    if(controller==_kickPicker){
+        _kickPicker=nil;
+        if(![self.unit loadKickWAV:url]){
+            UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"Kick" message:@"WAV illisible ou trop volumineux." preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        }
+            return;
+    }
     BOOL access=[url startAccessingSecurityScopedResource];NSError *error=nil;NSNumber *size=nil;
     [url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
     NSData *data=nil;

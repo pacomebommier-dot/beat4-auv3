@@ -20,12 +20,56 @@
 #import "Beat4Config.h"
 #include <mutex>
 #import "Beat4Kick.hpp"
+#import "Beat4SampleKick.hpp"
+#import "Beat4KickControls.hpp"
+#import "Beat4KickSidechain.hpp"
+#include <vector>
+#include <cstring>
 #import "Beat4BeatGate.hpp"
 #import "Beat4AudioGain.hpp"
 
 namespace {
 constexpr AUParameterAddress kLevel = 0;
 constexpr AUParameterAddress kEnabled = 1;
+constexpr AUParameterAddress kSidechain = 2;
+struct KickFile {
+    double rate = 0;
+    std::vector<float> samples;
+};
+
+static std::shared_ptr<const KickFile> decodeKick(NSURL *url) {
+    AVAudioFile *file=[[AVAudioFile alloc] initForReading:url commonFormat:AVAudioPCMFormatFloat32 interleaved:NO error:nullptr];
+    if(!file || file.length<=0 || file.length>1000000 || file.processingFormat.channelCount<1 ||
+       file.processingFormat.channelCount>2 || !(file.processingFormat.sampleRate>0))return {};
+    AVAudioPCMBuffer *buffer=[[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
+        frameCapacity:static_cast<AVAudioFrameCount>(file.length)];
+    if(!buffer || ![file readIntoBuffer:buffer error:nullptr] || buffer.frameLength==0 || !buffer.floatChannelData)return {};
+    auto kick=std::make_shared<KickFile>();
+    kick->rate=file.processingFormat.sampleRate;
+    kick->samples.reserve(buffer.frameLength);
+    for(AVAudioFrameCount i=0;i<buffer.frameLength;++i){
+        float sample=buffer.floatChannelData[0][i];
+        if(file.processingFormat.channelCount==2)sample=(sample+buffer.floatChannelData[1][i])*.5f;
+        if(!std::isfinite(sample))return {};
+        kick->samples.push_back(sample);
+    }
+    return kick;
+}
+
+struct KickSelection {
+    std::mutex mutex;
+    std::shared_ptr<const KickFile> selected, playing;
+    std::vector<std::shared_ptr<const KickFile>> retired;
+    int root=beat4::defaultKickRoot;
+    double playingRatio=1;
+
+    void set(std::shared_ptr<const KickFile> file) {
+        if(selected && selected!=file)retired.push_back(selected);
+        selected=std::move(file);
+        retired.erase(std::remove_if(retired.begin(),retired.end(),
+            [](const auto &old){return old.use_count()==1;}),retired.end());
+    }
+};
 struct State {
     std::atomic<uint64_t> sequence{0}, tick{0}, callbacks{0}, revision{1};
     std::atomic<double> sampleRate{48000};
@@ -39,7 +83,9 @@ struct State {
     std::atomic<int> currentPG{-1};
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<double>,128> tempos;
-    std::atomic<float> kickLevel{0.60f};
+    std::atomic<float> kickLevel{0.60f}, sidechainDepth{0.f};
+    std::array<double,2> kickResetFlashUntil{};
+    std::array<bool,2> kickResetLED{};
     std::atomic<bool> kickEnabled{false}; // OFF at first boot: no surprising audio.
     std::array<std::atomic<int>,128> queues, cycleSteps, rampBars;
     std::array<std::atomic<uint32_t>,128> relaySettings{};
@@ -86,6 +132,9 @@ struct State {
     int presetProgressSent=-2;
     double presetProgressSentAt=-1;
     double gestureClock=0;
+    beat4::KickSidechain kickSidechain;
+    int duckSent=-1;
+    double duckSentAt=-1;
     bool enqueue(int kind,int index=0,int value=0) noexcept {
         std::lock_guard<std::mutex> guard(producerMutex);
         const unsigned w=writeCommand.load(),next=(w+1)%commands.size();
@@ -154,6 +203,11 @@ Snapshot load(const State& s) noexcept {
     std::shared_ptr<HostHooks> _hostHooks;
     std::shared_ptr<beat4::HostMemory> _hostMemory;
     std::shared_ptr<beat4::KickVoice> _kickVoice;
+    std::shared_ptr<beat4::SampleKick> _sampleKick;
+    std::shared_ptr<beat4::KickRamp> _kickRamp;
+    std::shared_ptr<KickSelection> _kickSelection;
+    std::shared_ptr<const KickFile> _defaultKick;
+    NSData *_importedKickData;
     std::shared_ptr<beat4::BeatGate> _beatGate;
     std::shared_ptr<beat4::AudioGain> _audioGain;
     NSMutableArray *_hostCallbackKeepalive;
@@ -168,6 +222,7 @@ Snapshot load(const State& s) noexcept {
     uint64_t _setImportSerial;
 }
 - (void)refreshHostCallbacks:(BOOL)replace;
+- (BOOL)installKickData:(NSData *)data;
 @end
 
 @implementation Beat4AudioUnit
@@ -180,6 +235,12 @@ Snapshot load(const State& s) noexcept {
     _hostHooks=std::make_shared<HostHooks>();
     _hostMemory=std::make_shared<beat4::HostMemory>();
     _kickVoice=std::make_shared<beat4::KickVoice>();
+    _sampleKick=std::make_shared<beat4::SampleKick>();
+    _kickRamp=std::make_shared<beat4::KickRamp>();
+    _kickSelection=std::make_shared<KickSelection>();
+    NSURL *kickURL=[[NSBundle bundleForClass:[Beat4AudioUnit class]] URLForResource:@"KickDefault" withExtension:@"wav"];
+    if(kickURL)_defaultKick=decodeKick(kickURL);
+    _kickSelection->selected=_kickSelection->playing=_defaultKick;
     _beatGate=std::make_shared<beat4::BeatGate>();
     _audioGain=std::make_shared<beat4::AudioGain>();
     _hostCallbackKeepalive=[NSMutableArray new];
@@ -197,13 +258,19 @@ Snapshot load(const State& s) noexcept {
         address:kEnabled min:0 max:1 unit:kAudioUnitParameterUnit_Boolean unitName:nil
         flags:kAudioUnitParameterFlag_IsReadable|kAudioUnitParameterFlag_IsWritable
         valueStrings:nil dependentParameters:nil];
-    _params=[AUParameterTree createTreeWithChildren:@[_levelParameter,_enabledParameter]];
+    AUParameter *sidechain=[AUParameterTree createParameterWithIdentifier:@"sidechainDepth" name:@"Sidechain Depth"
+        address:kSidechain min:0 max:1 unit:kAudioUnitParameterUnit_LinearGain unitName:nil
+        flags:kAudioUnitParameterFlag_IsReadable|kAudioUnitParameterFlag_IsWritable
+        valueStrings:nil dependentParameters:nil];
+    _params=[AUParameterTree createTreeWithChildren:@[_levelParameter,_enabledParameter,sidechain]];
     std::shared_ptr<State> s=_state;
     _params.implementorValueObserver=^(AUParameter *parameter,AUValue value){
         if(parameter.address==kLevel){s->kickLevel.store(std::fmax(0.f,std::fmin(1.f,value)));s->revision.fetch_add(1);}
+        else if(parameter.address==kSidechain){s->sidechainDepth.store(std::fmax(0.f,std::fmin(1.f,value)));s->revision.fetch_add(1);}
         else if(parameter.address==kEnabled){s->kickEnabled.store(value>=.5f);s->revision.fetch_add(1);}
     };
     _params.implementorValueProvider=^AUValue(AUParameter *parameter){
+        if(parameter.address==kSidechain)return s->sidechainDepth.load();
         return parameter.address==kLevel?s->kickLevel.load():(s->kickEnabled.load()?1.f:0.f);
     };
     _songCache=beat4::loadSongStore(NSUserDefaults.standardUserDefaults);
@@ -271,7 +338,7 @@ Snapshot load(const State& s) noexcept {
 - (BOOL)allocateRenderResourcesAndReturnError:(NSError * _Nullable __autoreleasing *)outError {
     if(![super allocateRenderResourcesAndReturnError:outError])return NO;
     _state->sampleRate.store(_output.format.sampleRate);
-    _hostMemory->reset();_kickVoice->reset();_beatGate->reset();_audioGain->reset();
+    _hostMemory->reset();_kickVoice->reset();_sampleKick->reset();_kickRamp->reset();_beatGate->reset();_audioGain->reset();
     // Preserve the observed project, but invalidate pending phase and ramp on reallocation.
     const int active=_state->engine.active;
     _state->engine=beat4::ProgramEngine{};_state->engine.active=active;
@@ -280,6 +347,10 @@ Snapshot load(const State& s) noexcept {
     _state->xoneSet.cancel();
     _state->xoneRedShown=-2;
     _state->xoneRampShown=-1;
+    _state->kickResetFlashUntil.fill(0);
+    _state->kickSidechain.reset();
+    _state->duckSent=-1;
+    _state->duckSentAt=-1;
     _state->presetActiveSent=-2;
     _state->presetQueuedSent=-2;
     _state->presetStateSentAt=-1;
@@ -327,6 +398,9 @@ Snapshot load(const State& s) noexcept {
     const std::shared_ptr<beat4::BeatGate> gate=_beatGate;
     const std::shared_ptr<HostHooks> hooks=_hostHooks;
     const auto gain=_audioGain;
+    const auto sampleKick=_sampleKick;
+    const auto kickRamp=_kickRamp;
+    const auto kickSelection=_kickSelection;
     return ^AUAudioUnitStatus(AudioUnitRenderActionFlags *actionFlags,
          const AudioTimeStamp *timestamp, AVAudioFrameCount frameCount, NSInteger outputBusNumber,
          AudioBufferList *outputData, const AURenderEvent *events, AURenderPullInputBlock pullInput) {
@@ -445,6 +519,8 @@ Snapshot load(const State& s) noexcept {
                 // bypassing the UI-side AUParameter value observer.
                 if(e->parameter.parameterAddress==kLevel)
                     {s->kickLevel.store(std::fmax(0.f,std::fmin(1.f,e->parameter.value)));s->revision.fetch_add(1);}
+                else if(e->parameter.parameterAddress==kSidechain)
+                    {s->sidechainDepth.store(std::fmax(0.f,std::fmin(1.f,e->parameter.value)));s->revision.fetch_add(1);}
                 else if(e->parameter.parameterAddress==kEnabled)
                     {s->kickEnabled.store(e->parameter.value>=.5f);s->revision.fetch_add(1);}
                 continue;
@@ -489,6 +565,18 @@ Snapshot load(const State& s) noexcept {
                 }
                 s->transportPulse.receive(e->MIDI.data[0]);
                 continue;
+            }
+            if(e->MIDI.length==3){
+                const auto control=beat4::kickControl(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2]);
+                if(control.target!=beat4::KickControlTarget::None){
+                    const bool volume=control.target==beat4::KickControlTarget::Volume;
+                    auto &parameter=volume?s->kickLevel:s->sidechainDepth;
+                    float previous=parameter.load();
+                    while(!parameter.compare_exchange_weak(previous,control.apply(previous))){}
+                    s->revision.fetch_add(1);
+                    if(control.reset)s->kickResetFlashUntil[volume?0:1]=s->gestureClock+.12;
+                    continue;
+                }
             }
             if(e->MIDI.length==3 && beat4::xoneRampPress(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2])){
                 int draft=s->draftRamp.load();
@@ -605,6 +693,7 @@ Snapshot load(const State& s) noexcept {
                 s->presetStateSentAt=s->gestureClock;
             }
         }
+        s->presetTimeline.observeTransport(transportOK,moving);
         const int progress=s->presetTimeline.progress(beat);
         const bool immediate=progress<=0 || progress==16382;
         if(midiOut && presetActive==s->presetActiveSent && presetQueued==s->presetQueuedSent &&
@@ -650,6 +739,14 @@ Snapshot load(const State& s) noexcept {
                     beat4::xoneRampAmberNote,static_cast<uint8_t>(showRamp?127:0)};
                 if(midiOut(sampleTime,3,3,bytes)==noErr)s->xoneRampShown=showRamp;
             }
+            for(std::size_t i=0;i<s->kickResetLED.size();++i){
+                const bool show=s->gestureClock<s->kickResetFlashUntil[i];
+                if(show!=s->kickResetLED[i]){
+                    const uint8_t bytes[3]={static_cast<uint8_t>(show?0x9E:0x8E),
+                        static_cast<uint8_t>(53+i),static_cast<uint8_t>(show?127:0)};
+                    if(midiOut(sampleTime,3,3,bytes)==noErr)s->kickResetLED[i]=show;
+                }
+            }
             const auto message=s->transportPulse.next();
             if(message.length){
                 const auto status=midiOut(sampleTime,message.cable,message.length,message.bytes.data());
@@ -675,12 +772,33 @@ Snapshot load(const State& s) noexcept {
         // The gate preserves the last triggered quarter-note across render buffers.
         // Visuals and sound use the same host musical position, with no free-running clock.
         gate->prepare(beat,tempo,sampleRate,frameCount,canPlay&&on);
+        kickRamp->prepare(sampleRate);
+        s->kickSidechain.prepare(sampleRate);
+        const double duckDepth=s->sidechainDepth.load(std::memory_order_relaxed);
+        double duck=0;
+        const bool ramping=canPlay&&s->engine.tempoRamping();
         if(actionFlags)*actionFlags &= ~kAudioUnitRenderAction_OutputIsSilence;
         for(AVAudioFrameCount i=0;i<frameCount;++i){
             const bool playing=canPlay&&on;
-            if(playing && gate->atSample(i))voice->trigger();
-            const double v=voice->process(sampleRate,subHz)*gain->next(playing,level,sampleRate)*0.70;
-            if(!playing && gain->silent())voice->reset();
+            if(playing && gate->atSample(i)){
+                if(kickSelection->mutex.try_lock()){
+                    kickSelection->playing=kickSelection->selected;
+                    kickSelection->playingRatio=beat4::kickPitchRatio(kickSelection->root,pitch);
+                    kickSelection->mutex.unlock();
+                }
+                if(kickSelection->playing)sampleKick->trigger();
+                else voice->trigger();
+            }
+            const auto &kick=kickSelection->playing;
+            const double source=kick && sampleRate>0 ? sampleKick->next(kick->samples.data(),kick->samples.size(),kick->rate*kickSelection->playingRatio/sampleRate)
+                                            : voice->process(sampleRate,subHz);
+            const double volume=gain->next(playing,level,sampleRate);
+            const double v=kickRamp->next(source*volume*0.70,ramping,volume==0);
+            duck=s->kickSidechain.next(v,duckDepth);
+            if(!playing && gain->silent()){
+                voice->reset();
+                sampleKick->reset();
+            }
             if(outputData){
                 if(outputData->mNumberBuffers>=2){
                     for(UInt32 b=0;b<2;++b){
@@ -694,6 +812,20 @@ Snapshot load(const State& s) noexcept {
                         dst[2*i]=(float)v; dst[2*i+1]=(float)v;
                     }else reinterpret_cast<float*>(buf.mData)[i]=(float)v;
                 }
+            }
+        }
+        if(!moving && transportOK){
+            s->kickSidechain.reset();
+            duck=0;
+        }
+        const int duckWord=beat4::kickDuckMIDI(duck);
+        if(midiOut && (duckWord!=s->duckSent || (duckWord>0 && s->gestureClock-s->duckSentAt>=.04))){
+            // Private Preset Song State cable, channel 2 pitch bend. Channel 1
+            // remains the preset timeline, and channel 16 the program pair.
+            const uint8_t packet[3]={0xE1,static_cast<uint8_t>(duckWord&127),static_cast<uint8_t>(duckWord>>7)};
+            if(midiOut(sampleTime,4,3,packet)==noErr){
+                s->duckSent=duckWord;
+                s->duckSentAt=s->gestureClock;
             }
         }
         const bool visibleChanged=s->currentPG.load()!=s->engine.active ||
@@ -887,6 +1019,10 @@ Snapshot load(const State& s) noexcept {
     @synchronized(self){
         NSMutableDictionary *state=[[super fullState] mutableCopy]?:[NSMutableDictionary new];
         if(_state){NSData *data=[self exportConfigurationData:nil];if(data){state[@"BEAT4ConfigurationJSON"]=data;state[@"BEAT4ConfigurationMode"]=@"replace";}}
+        if(_kickSelection){
+            if(_importedKickData)state[@"BEAT4KickWAV"]=_importedKickData;
+            state[@"BEAT4SidechainDepth"]=@(_state->sidechainDepth.load());
+        }
         return state;
     }
 }
@@ -907,6 +1043,13 @@ Snapshot load(const State& s) noexcept {
             if(![self applyConfiguration:config replaceSongs:[state[@"BEAT4ConfigurationMode"] isEqual:@"replace"] error:nil])return;
         }
         [super setFullState:state];
+        if(_kickSelection){
+            [self resetKickWAV];
+            id data=state[@"BEAT4KickWAV"];
+            if([data isKindOfClass:NSData.class])[self installKickData:data];
+            id depth=state[@"BEAT4SidechainDepth"];
+            if([depth isKindOfClass:NSNumber.class])_state->sidechainDepth.store(std::fmax(0.f,std::fmin(1.f,[depth floatValue])));
+        }
     }
 }
 - (NSDictionary*)fullStateForDocument {return [self fullState];}
@@ -966,6 +1109,42 @@ Snapshot load(const State& s) noexcept {
     NSMutableDictionary *entry=[[self currentSong] mutableCopy];entry[@"sub"]=@(note);
     [self persistSong:entry program:pg];
 
+    }
+}
+- (BOOL)installKickData:(NSData *)data {
+    if(!data.length || data.length>8*1024*1024)return NO;
+    if(data.length<12)return NO;
+    const char *bytes=static_cast<const char *>(data.bytes);
+    if(std::memcmp(bytes,"RIFF",4)!=0 || std::memcmp(bytes+8,"WAVE",4)!=0)return NO;
+    NSURL *url=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
+        URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"wav"]];
+    if(![data writeToURL:url options:NSDataWritingAtomic error:nullptr])return NO;
+    auto sample=decodeKick(url);
+    [NSFileManager.defaultManager removeItemAtURL:url error:nullptr];
+    if(!sample)return NO;
+    const int root=beat4::detectKickRoot(sample->samples.data(),sample->samples.size(),sample->rate);
+    @synchronized(self){
+        std::lock_guard<std::mutex> lock(_kickSelection->mutex);
+        _kickSelection->root=root;
+        _kickSelection->set(std::move(sample));
+        _importedKickData=[data copy];
+    }
+    return YES;
+}
+- (BOOL)loadKickWAV:(NSURL *)url {
+    BOOL scoped=[url startAccessingSecurityScopedResource];
+    NSNumber *size=nil;
+    [url getResourceValue:&size forKey:NSURLFileSizeKey error:nullptr];
+    NSData *data=size && size.unsignedLongLongValue<=8*1024*1024 ? [NSData dataWithContentsOfURL:url] : nil;
+    if(scoped)[url stopAccessingSecurityScopedResource];
+    return [self installKickData:data];
+}
+- (void)resetKickWAV {
+    @synchronized(self){
+        std::lock_guard<std::mutex> lock(_kickSelection->mutex);
+        _kickSelection->set(_defaultKick);
+        _kickSelection->root=beat4::defaultKickRoot;
+        _importedKickData=nil;
     }
 }
 - (void)setKickLevel:(float)level {float clamped=std::fmax(0.f,std::fmin(1.f,level));_state->kickLevel.store(clamped);_levelParameter.value=clamped;}
