@@ -37,6 +37,7 @@ targets:
       - sdk: AudioToolbox.framework
       - sdk: CoreAudioKit.framework
       - sdk: UIKit.framework
+      - sdk: CoreGraphics.framework
     info:
       path: DuckAU/Info.plist
       properties:

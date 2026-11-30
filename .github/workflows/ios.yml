@@ -5,6 +5,7 @@ on:
   push:
     branches: [main, "fix/r10-*", "fix/circuit-transport-*", "modif/beat4-song-presets", "feature/incident-journal"]
     paths:
+      - 'DUCK/**'
       - 'Beat4AU/**'
       - 'Beat4App/**'
       - 'Beat4.xcodeproj/**'
@@ -47,14 +48,6 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/Beat4DerivedData" \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Native UIKit state and responsive captures
-        run: bash Tests/native_snapshots.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: R10-native-UIKit-snapshots
-          path: native-snapshots/
-          if-no-files-found: warn
       - name: Package R10 unsigned IPA for the established signing procedure
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
@@ -70,6 +63,14 @@ jobs:
             001_V0.5.33_BEAT_IPA.ipa
             BEAT4_R10_IPA_SHA256.txt
           if-no-files-found: error
+      - name: Native UIKit state and responsive captures
+        run: bash Tests/native_snapshots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: R10-native-UIKit-snapshots
+          path: native-snapshots/
+          if-no-files-found: warn
   duck-ios-build:
     runs-on: macos-15-intel
     steps:
