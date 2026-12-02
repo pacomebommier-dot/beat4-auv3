@@ -1,4 +1,4 @@
-# DUCK 0.1.1
+# DUCK 0.1.2
 
 AUv3 stéréo pour le BUS FINAL de BEAT4. Entrées Mix, Kick, Aux 1 et Aux 2. Les deux Aux sont facultatives et rejoignent Mix avant l’atténuation. Le signal Kick pilote l’atténuation et rejoint la sortie une seule fois. Pas de contrôle des faders de la session.
 
@@ -9,7 +9,7 @@ AUv3 stéréo pour le BUS FINAL de BEAT4. Entrées Mix, Kick, Aux 1 et Aux 2. Le
 3. Router XONE:K2 également vers l’entrée MIDI de DUCK. ENC3 correspond au CC2 relatif sur le canal MIDI 15. TOP3 correspond à la note 54 et remet Depth à zéro. BEAT garde la responsabilité du flash TOP3. DUCK mémorise Depth dans la session AUM. La valeur initiale est zéro.
 4. Laisser Aux 1 et Aux 2 libres pour le montage actuel. Écarter l’ancien routage SIDECHAIN dédié et ses commandes MIDI sur cette variante d’essai.
 
-À Depth zéro, la somme est à gain unitaire. À Depth 100 %, l’atténuation suit l’enveloppe du kick reçu, dans les limites de 0 à 100 %. Quand le kick s’arrête, la réduction retombe avec un relâchement de 45 ms. HOST STOP remet l’enveloppe à zéro.
+À Depth zéro, la somme est à gain unitaire. À Depth 100 %, l’atténuation suit l’enveloppe du kick reçu, dans les limites de 0 à 100 %. Quand le kick s’arrête, la réduction retombe avec un relâchement de 25 ms (constante de temps). HOST STOP remet l’enveloppe à zéro.
 
 ## Build et contrôle
 
