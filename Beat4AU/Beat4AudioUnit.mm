@@ -82,6 +82,7 @@ struct State {
     std::atomic<int> numerator{4}, denominator{4}, mode{0};
     std::atomic<bool> transportValid{false}, musicalValid{false}, moving{false}, transportChanged{false};
     std::atomic<int> currentPG{-1};
+    std::atomic<bool> loadAcid{true};
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<double>,128> tempos;
     std::atomic<float> kickLevel{0.60f}, sidechainDepth{0.f};
@@ -297,7 +298,6 @@ Snapshot load(const State& s) noexcept {
         for(int i=0;i<(int)slots.count;++i){const int pc=(int)beat4::storedNumber(slots[i],-1);s->set.assign(i,pc);}
     }
     s->set.cursor=s->set.first();
-    s->localPC.store(0); // ACID · Circuit project 01
     s->setCursor.store(s->set.cursor);_lastPersistedCursor=s->set.cursor;
     s->setPublished.store(s->packedSet());_lastPersistedSet=s->packedSet();
     s->setReached.store(s->set.reachedPosition);_lastPersistedReached=s->set.reachedPosition;
@@ -625,7 +625,7 @@ Snapshot load(const State& s) noexcept {
         }
         previousActive=s->engine.active;
         const int local=s->localPC.exchange(-1);
-        if(local>=0)s->journal.write(2,local,1,beat);
+        if(local>=0){s->loadAcid.store(false);s->journal.write(2,local,1,beat);}
         if(local>=0)apply(s->set.request(local,beat4::RequestOrigin::Page,-1,position,s->memories));
         // Preserve FIFO order, including RESET followed by PLAY in one buffer.
         // RESET alone first executes any queue due exactly at this boundary.
@@ -656,6 +656,8 @@ Snapshot load(const State& s) noexcept {
             r=(r+1)%s->commands.size();
         }
         s->readCommand.store(r,std::memory_order_release);
+        if(position.valid&&beat4::valid(position)&&midiOut&&s->loadAcid.exchange(false))
+            apply(s->set.request(0,beat4::RequestOrigin::Page,-1,position,s->memories));
         apply(s->set.advance(position,s->memories));
         s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
         s->relayCanceled.store(s->relayDelivery.canceled);s->relayDropped.store(s->relayDelivery.dropped);
@@ -1040,7 +1042,7 @@ Snapshot load(const State& s) noexcept {
                 restored[@"set"]=set;config=restored;
             }
             if(![self applyConfiguration:config replaceSongs:[state[@"BEAT4ConfigurationMode"] isEqual:@"replace"] error:nil])return;
-            _state->localPC.store(0);
+            _state->loadAcid.store(true);
         }
         [super setFullState:state];
         if(_kickSelection){
