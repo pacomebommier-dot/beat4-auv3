@@ -656,7 +656,7 @@ Snapshot load(const State& s) noexcept {
             r=(r+1)%s->commands.size();
         }
         s->readCommand.store(r,std::memory_order_release);
-        if(position.valid&&beat4::valid(position)&&midiOut&&s->loadAcid.exchange(false))
+        if(position.valid&&midiOut&&s->loadAcid.exchange(false))
             apply(s->set.request(0,beat4::RequestOrigin::Page,-1,position,s->memories));
         apply(s->set.advance(position,s->memories));
         s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
