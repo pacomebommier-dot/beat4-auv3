@@ -61,10 +61,9 @@
   assert([unit.setSnapshot[@"slots"][2] intValue]==56);
   tick();assert(unit.currentProgram==0);
   assert(messages.count>=1 && [messages[0][@"bytes"] isEqual:(@[@207,@0])]);
-  const int setupPCs[]={0,4,5,8,10,15,17,55,56,62};
-  for(int i=0;i<10;++i)[unit assignSetPosition:i program:-1];
-  for(int pc : setupPCs)[unit saveSongBPM:0 program:pc];
-  tick();
+  NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
+  emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
+  unit.fullStateForDocument=emptyState;
   [messages removeAllObjects];[relayMessages removeAllObjects];
   [unit selectProgram:7];tick();assert(unit.currentProgram==7 && messages.count==1);
   assert([songStates.lastObject[@"bytes"] isEqual:(@[@239,@7,@127])]);
@@ -455,6 +454,7 @@
   error=nil;assert([[bankRestored exportConfigurationData:&error] isEqual:beforeBad]);
   // Restore selects ACID/PC 01 once the host callbacks are available, without START.
   NSUInteger midiBefore=messages.count;
+  moving=NO;
   bankRestored.MIDIOutputEventBlock=unit.MIDIOutputEventBlock;
   bankRestored.musicalContextBlock=unit.musicalContextBlock;
   bankRestored.transportStateBlock=unit.transportStateBlock;
