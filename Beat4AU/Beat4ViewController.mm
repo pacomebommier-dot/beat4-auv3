@@ -134,6 +134,9 @@ static UIColor *circuitColor(NSInteger index){
 @property(nonatomic,assign)uint32_t shownRelayWord;
 @property(nonatomic,strong)NSMutableArray<UIButton*> *setPads;
 @property(nonatomic,assign)BOOL setEditing;
+@property(nonatomic,assign)BOOL songWaitingForSlot;
+@property(nonatomic,strong)UIColor *editWarningColor;
+@property(nonatomic,assign)NSUInteger editWarningGeneration;
 @property(nonatomic,assign)NSInteger setEditPosition;
 @property(nonatomic,assign)CFTimeInterval playPressTime;
 @property(nonatomic,strong)UIView *pageRegion;
@@ -361,7 +364,7 @@ static UIColor *circuitColor(NSInteger index){
         __weak Beat4ViewController *weakSelf = self;
         [actions addObject:[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__kindof UIAction* act){
             (void)act;
-            [weakSelf.unit saveSongSubNote:i];[weakSelf refreshSong];
+            [weakSelf.unit saveSongSubNote:i program:[weakSelf songNameProgram]];[weakSelf refreshSong];
         }]];
     }
     _noteButton.menu=[UIMenu menuWithChildren:actions];
@@ -494,15 +497,13 @@ static UIColor *circuitColor(NSInteger index){
     [_bpmButton setTitleColor:beat4::validBPM(target)?(matches?UIColor.whiteColor:RGB(235,155,65)):RGB(110,120,111) forState:UIControlStateNormal];
 }
 - (NSInteger)songNameProgram {
-    if(!self.setEditing)return [self.unit currentProgram];
-    NSArray *slots=[self.unit setSnapshot][@"slots"];
-    const NSInteger position=self.setEditPosition;
-    return position>=0&&position<(NSInteger)slots.count?[slots[position] integerValue]:-1;
+    return self.setEditing?self.editedPC:[self.unit currentProgram];
 }
 - (void)refreshSong {
     NSDictionary *state=self.frameSnapshot ?: [self.unit transportSnapshot];
     NSInteger pg=[state[@"pg"] integerValue];
-    NSDictionary *song=[self.unit songForProgram:pg];
+    const NSInteger displayed=[self songNameProgram];
+    NSDictionary *song=[self.unit songForProgram:displayed];
     NSInteger selected=[state[@"selectedPC"] integerValue];
     const int presets=[state[@"localPresets"] intValue];
     _presetA.textColor=(presets&1)?RGB(190,234,178):RGB(110,120,111);
@@ -513,19 +514,19 @@ static UIColor *circuitColor(NSInteger index){
     NSString *pending=selected<0?@"":[NSString stringWithFormat:@" · SELECTED %02ld%@",(long)selected+1,[state[@"uncertain"] boolValue]?@" PHASE ?":@""];
     const int steps=[song[@"steps"] intValue]==32?32:16;
     _modeControl.selectedSegmentIndex=steps==32?1:0;
-    _modeControl.enabled=pg>=0;
-    [self refreshRamp:pg song:song];[self refreshRelay:pg song:song];
+    _modeControl.enabled=displayed>=0;
+    [self refreshRamp:displayed song:song];[self refreshRelay:displayed song:song];
     _pgLabel.text=[NSString stringWithFormat:@"%@%@",active,pending];
-    BOOL configured=pg>=0;
+    BOOL configured=displayed>=0;
     _noteButton.enabled=configured;_bpmButton.enabled=configured;
     const NSInteger nameProgram=[self songNameProgram];
     _songButton.enabled=nameProgram>=0;
-    NSString *name=self.setEditing&&nameProgram<0?@"Choisir un PCh":
+    NSString *name=self.setEditing&&nameProgram<0?@"Vide":
         ([self.unit songForProgram:nameProgram][@"title"] ?: @"UNKNOWN");
     [_songButton setTitle:name forState:UIControlStateNormal];
     double bpm=[song[@"bpm"] doubleValue];
     if(!self.bpmDragging)[_bpmButton setTitle:bpm>=20?[NSString stringWithFormat:@"%.0f BPM",std::round(bpm)]:@"--- BPM" forState:UIControlStateNormal];
-    const double displayedBPM=self.bpmDragging&&self.bpmDragProgram==pg?self.bpmDragTarget:bpm;
+    const double displayedBPM=self.bpmDragging&&self.bpmDragProgram==displayed?self.bpmDragTarget:bpm;
     [self refreshBPMColorForTarget:displayedBPM host:[state[@"bpm"] doubleValue]];
     int note=[song[@"sub"] intValue];
     [_noteButton setTitle:[NSString stringWithUTF8String:beat4::noteName(note)] forState:UIControlStateNormal];
@@ -547,13 +548,13 @@ static UIColor *circuitColor(NSInteger index){
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)dragBPM:(UIPanGestureRecognizer*)gesture {
-    NSInteger pg=[self.unit currentProgram];
+    NSInteger pg=[self songNameProgram];
     if(gesture.state==UIGestureRecognizerStateCancelled || gesture.state==UIGestureRecognizerStateFailed){self.bpmDragging=NO;[self refreshSong];return;}
     if(pg<0)return;
     if(gesture.state==UIGestureRecognizerStateBegan){
         self.bpmDragging=YES;
         self.bpmDragProgram=pg;
-        double stored=[[self.unit currentSong][@"bpm"] doubleValue];
+        double stored=[[self.unit songForProgram:pg][@"bpm"] doubleValue];
         double host=[[self.unit transportSnapshot][@"bpm"] doubleValue];
         self.bpmDragStart=beat4::initialDraggedBPM(stored,host);
         self.bpmDragTarget=self.bpmDragStart;
@@ -586,7 +587,7 @@ static UIColor *circuitColor(NSInteger index){
 - (void)levelChanged:(UISlider*)sender {[self.unit setKickLevel:sender.value];}
 - (void)toggleTransport:(id)sender {(void)sender;[self.unit requestTransportToggle];}
 - (void)modeChanged:(UISegmentedControl*)sender {
-    [self.unit saveCycleSteps:sender.selectedSegmentIndex==1?32:16 program:[self.unit currentProgram]];[self refreshSong];
+    [self.unit saveCycleSteps:sender.selectedSegmentIndex==1?32:16 program:[self songNameProgram]];[self refreshSong];
 }
 - (void)refreshRamp:(NSInteger)pc song:(NSDictionary *)song {
     NSDictionary *ramp=[self.unit rampForProgram:pc];
@@ -640,7 +641,7 @@ static UIColor *circuitColor(NSInteger index){
         for(int value=1;value<=(field==0?15:24);++value){
             UIAction *item=[UIAction actionWithTitle:[NSString stringWithFormat:@"%d",value] image:nil identifier:nil handler:^(__kindof UIAction *action){
                 (void)action;Beat4ViewController *vc=weakSelf;if(!vc)return;
-                if([vc.unit currentProgram]!=pc){[vc refreshSong];return;}
+                if([vc songNameProgram]!=pc){[vc refreshSong];return;}
                 NSDictionary *current=[vc.unit relayForProgram:pc];
                 [vc.unit saveRelayEnabled:[current[@"enabled"] boolValue] bars:field==0?value:[current[@"bars"] integerValue] fade:field==1?value:[current[@"fade"] integerValue] program:pc];[vc refreshSong];
             }];
@@ -650,16 +651,16 @@ static UIColor *circuitColor(NSInteger index){
     }
 }
 - (void)toggleRelay:(id)sender {
-    (void)sender;NSInteger pc=[self.unit currentProgram];NSDictionary *s=[self.unit relayForProgram:pc];
+    (void)sender;NSInteger pc=[self songNameProgram];NSDictionary *s=[self.unit relayForProgram:pc];
     [self.unit saveRelayEnabled:![s[@"enabled"] boolValue] bars:[s[@"bars"] integerValue] fade:[s[@"fade"] integerValue] program:pc];[self refreshSong];
 }
 - (void)toggleRamp:(id)sender {
-    (void)sender;NSInteger pc=[self.unit currentProgram];NSDictionary *ramp=[self.unit rampForProgram:pc];
+    (void)sender;NSInteger pc=[self songNameProgram];NSDictionary *ramp=[self.unit rampForProgram:pc];
     NSInteger bars=[ramp[@"bars"] integerValue];if(bars<0)return;
     [self.unit previewRamp:bars enabled:![ramp[@"enabled"] boolValue] program:pc apply:YES];[self refreshSong];
 }
 - (void)saveRamp:(id)sender {
-    (void)sender;[self.unit saveRampForProgram:[self.unit currentProgram]];[self refreshSong];
+    (void)sender;[self.unit saveRampForProgram:[self songNameProgram]];[self refreshSong];
 }
 - (void)nextView:(id)sender {
     (void)sender;self.page=beat4::nextPage((int)self.page,1);[self refreshPage];
@@ -676,11 +677,40 @@ static UIColor *circuitColor(NSInteger index){
     (void)sender;[self.unit setEnabled:![[self.unit setSnapshot][@"on"] boolValue]];
 }
 - (void)editSet:(id)sender {
-    (void)sender;self.setEditing=!self.setEditing;self.setEditPosition=-1;
-    if(self.setEditing)self.page=1;[self refreshSong];[self refreshPage];
+    (void)sender;
+    if([[self.unit transportSnapshot][@"moving"] boolValue]){
+        [self flashEditWarning:0 generation:++self.editWarningGeneration];
+        return;
+    }
+    self.setEditing=!self.setEditing;
+    self.setEditPosition=-1;
+    self.songWaitingForSlot=NO;
+    if(self.setEditing){
+        self.editedPC=[self.unit currentProgram];
+        self.page=self.editedPC>=32?2:1;
+    }
+    [self refreshSong];[self refreshPage];
+}
+- (void)flashEditWarning:(NSInteger)step generation:(NSUInteger)generation {
+    if(generation!=self.editWarningGeneration)return;
+    self.editWarningColor=step<6&&step%2==0?RGB(255,68,68):nil;
+    [self refreshPage];
+    if(step<6)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        [self flashEditWarning:step+1 generation:generation];
+    });
 }
 - (void)selectSetPad:(UIButton*)sender {
-    if(self.setEditing){self.setEditPosition=sender.tag;[self refreshSong];[self refreshPage];}
+    if(self.setEditing){
+        self.setEditPosition=sender.tag;
+        if(self.songWaitingForSlot){
+            [self.unit assignSetPosition:sender.tag program:self.editedPC];
+        }else{
+            self.editedPC=[[self.unit setSnapshot][@"slots"][sender.tag] integerValue];
+        }
+        self.songWaitingForSlot=NO;
+        if(self.editedPC>=0)self.page=self.editedPC>=32?2:1;
+        [self refreshSong];[self refreshPage];
+    }
     else [self.unit selectSetPosition:sender.tag];
 }
 - (void)clearSetPad:(UILongPressGestureRecognizer*)gesture {
@@ -699,8 +729,11 @@ static UIColor *circuitColor(NSInteger index){
 - (void)selectPad:(UIButton*)sender {
     NSInteger pc=(self.page-1)*32+sender.tag;self.editedPC=pc;
     if(self.setEditing){
-        if(self.setEditPosition>=0)[self.unit assignSetPosition:self.setEditPosition program:pc];
-    }else [self.unit selectProgram:pc];[self refreshPage];
+        self.songWaitingForSlot=self.setEditPosition<0;
+        if(!self.songWaitingForSlot)[self.unit assignSetPosition:self.setEditPosition program:pc];
+        [self refreshSong];
+    }else [self.unit selectProgram:pc];
+    [self refreshPage];
 }
 - (UIMenu *)padColorMenuForProgram:(NSInteger)pc {
     NSArray *labels=@[@"Rouge",@"Jaune moutarde",@"Vert foncé",@"Rose",@"Bleu",@"Saumon",@"Vert vif",@"Orange"];
@@ -763,7 +796,7 @@ static UIColor *circuitColor(NSInteger index){
 
     if(self.canvas.showBars!=(self.page==0)){self.canvas.showBars=self.page==0;[self.canvas setNeedsDisplay];}
     NSDictionary *state=self.frameSnapshot ?: [self.unit transportSnapshot];
-    int active=[state[@"pg"] intValue],selected=[state[@"selectedPC"] intValue];
+    int active=self.setEditing?(int)self.editedPC:[state[@"pg"] intValue],selected=[state[@"selectedPC"] intValue];
     for(int i=0;i<32;++i){
         UIButton *pad=_pads[i];pad.hidden=self.page==0;int pc=((int)self.page-1)*32+i;
         NSDictionary *song=[self.unit songForProgram:pc];NSString *name=song[@"title"];
@@ -784,7 +817,7 @@ static UIColor *circuitColor(NSInteger index){
     const int cursor=[set[@"cursor"] intValue];
     [_setButton setTitle:[set[@"on"] boolValue]?@"SET ON":@"SET OFF" forState:UIControlStateNormal];
     [_setButton setTitleColor:[set[@"on"] boolValue]?RGB(177,225,164):RGB(115,128,114) forState:UIControlStateNormal];
-    [_setEditButton setTitleColor:self.setEditing?RGB(235,155,65):RGB(150,166,147) forState:UIControlStateNormal];
+    [_setEditButton setTitleColor:self.editWarningColor ?: (self.setEditing?RGB(235,155,65):RGB(150,166,147)) forState:UIControlStateNormal];
     for(int i=0;i<beat4::kSetCount;++i){
         UIButton *pad=_setPads[i];const int pc=[slots[i] intValue];
         const int occurrence=[set[@"activePosition"] intValue],queuedIndex=[set[@"queuedPosition"] intValue];
@@ -820,6 +853,7 @@ static UIColor *circuitColor(NSInteger index){
     if(pg!=self.seenPG){self.seenPG=pg;[self refreshSong];}
     BOOL synced=[data[@"synced"] boolValue];
     BOOL moving=[data[@"moving"] boolValue];
+    if(moving&&self.setEditing){self.setEditing=NO;self.setEditPosition=-1;self.songWaitingForSlot=NO;}
     BOOL setOn=[[self.unit setSnapshot][@"on"] boolValue];
     [_playButton setTitle:moving&&!setOn?@"■":@"▶" forState:UIControlStateNormal];
     _playButton.accessibilityLabel=moving?(setOn?@"SONG suivant, appui long pour arrêter":@"Arrêter"):@"Démarrer";

@@ -42,14 +42,14 @@ int main(){
   const auto next=reanchor.play(position,m);
   assert(moving?reanchor.program.selected==7:next.activated==7);
  }
- // A selected program in the set takes precedence over the one still playing.
+ // Enabling SET keeps the playing position as the anchor even with a pending SONG.
  SetEngine pending;pending.assign(0,3);pending.assign(2,7);pending.assign(4,9);
  pending.program.active=3;pending.cursor=0;
  const HostPosition playing{true,true,1,0,4,128};
  pending.request(7,RequestOrigin::Page,-1,playing,m);
  pending.enable(true,playing);
- assert(pending.cursor==2&&pending.activePosition==0&&pending.program.selected==7);
- pending.play(playing,m);assert(pending.program.selected==9&&pending.queuedPosition==4);
+ assert(pending.cursor==0&&pending.activePosition==0&&pending.program.selected==7);
+ pending.play(playing,m);assert(pending.program.selected==7&&pending.queuedPosition==2);
  // An unmatched program leaves the historical cursor alone.
  SetEngine outside;outside.assign(3,6);outside.cursor=3;outside.program.active=19;
  outside.enable(true,playing);assert(outside.on&&outside.cursor==3&&outside.activePosition==-1);

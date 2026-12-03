@@ -18,6 +18,7 @@
 #import "Beat4LocalPresets.hpp"
 #import "Beat4Store.h"
 #import "Beat4Config.h"
+#import "Beat4ValidatedConfig.hpp"
 #include <mutex>
 #import "Beat4Kick.hpp"
 #import "Beat4SampleKick.hpp"
@@ -273,11 +274,12 @@ Snapshot load(const State& s) noexcept {
         if(parameter.address==kSidechain)return s->sidechainDepth.load();
         return parameter.address==kLevel?s->kickLevel.load():(s->kickEnabled.load()?1.f:0.f);
     };
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSData *validatedData=[NSData dataWithBytes:beat4::kValidatedConfig length:sizeof(beat4::kValidatedConfig)-1];
+    NSDictionary *validated=beat4::parseConfigurationData(validatedData,nil);
     _songCache=beat4::loadSongStore(NSUserDefaults.standardUserDefaults);
-    for(NSString *key in [_songCache.allKeys copy]){
-        NSDictionary *entry=_songCache[key];
-        if(beat4::maskSong(entry)){NSMutableDictionary *song=[entry mutableCopy];song[@"rampEnabled"]=@NO;_songCache[key]=song;}
-    }
+    if(![defaults dictionaryForKey:@"beat4.songs.v2"]&&![defaults dictionaryForKey:@"beat4.songs.v1"])
+        _songCache=beat4::mergeSongPatches(@{},validated[@"songs"]);
     s->draftSteps.store(16);
     [_songCache enumerateKeysAndObjectsUsingBlock:^(NSString *key,NSDictionary *entry,BOOL *stop){
         (void)stop;const int pc=key.intValue;
@@ -289,17 +291,13 @@ Snapshot load(const State& s) noexcept {
         s->updateXoneRampSettings(pc,entry);
         s->relaySettings[pc].store(beat4::packRelaySettings(beat4::songRelaySettings(entry)));
     }];
-    NSDictionary *savedSet=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"beat4.set.v1"];
+    NSDictionary *savedSet=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"beat4.set.v1"] ?: validated[@"set"];
     NSArray *slots=savedSet[@"slots"];
     if([slots isKindOfClass:NSArray.class] && (slots.count==8 || slots.count==beat4::kSetCount)){
         for(int i=0;i<(int)slots.count;++i){const int pc=(int)beat4::storedNumber(slots[i],-1);s->set.assign(i,pc);}
-        int cursor=(int)beat4::storedNumber(savedSet[@"cursor"],-1);
-        s->set.cursor=cursor>=0&&cursor<beat4::kSetCount?cursor:-1;
-        s->set.reachedPosition=(int)beat4::storedNumber(savedSet[@"reachedPosition"],-1);
-        if(s->set.reachedPosition<0||s->set.reachedPosition>=beat4::kSetCount)s->set.reachedPosition=-1;
-        s->set.on=false;
-        s->set.restartTerminal=beat4::storedNumber(savedSet[@"restart"])!=0;
     }
+    s->set.cursor=s->set.first();
+    s->localPC.store(0); // ACID · Circuit project 01
     s->setCursor.store(s->set.cursor);_lastPersistedCursor=s->set.cursor;
     s->setPublished.store(s->packedSet());_lastPersistedSet=s->packedSet();
     s->setReached.store(s->set.reachedPosition);_lastPersistedReached=s->set.reachedPosition;
@@ -1033,14 +1031,16 @@ Snapshot load(const State& s) noexcept {
             NSDictionary *config=beat4::parseConfigurationData(data,nil);if(!config)return;
             if(config[@"set"]){
                 NSMutableDictionary *restored=[config mutableCopy],*set=[config[@"set"] mutableCopy];
-                set[@"on"]=@NO;restored[@"set"]=set;config=restored;
-            }
-            if(config[@"songs"]){
-                NSMutableDictionary *restored=[config mutableCopy],*songs=[config[@"songs"] mutableCopy];
-                for(NSString *key in songs.allKeys){if(beat4::maskSong(songs[key])){NSMutableDictionary *song=[songs[key] mutableCopy];song[@"rampEnabled"]=@NO;songs[key]=song;}}
-                restored[@"songs"]=songs;config=restored;
+                NSArray *slots=set[@"slots"];
+                NSInteger first=-1;
+                for(NSUInteger i=0;i<slots.count;++i){
+                    if([slots[i] intValue]>=0){first=(NSInteger)i;break;}
+                }
+                set[@"on"]=@NO;set[@"cursor"]=@(first);set[@"restart"]=@NO;
+                restored[@"set"]=set;config=restored;
             }
             if(![self applyConfiguration:config replaceSongs:[state[@"BEAT4ConfigurationMode"] isEqual:@"replace"] error:nil])return;
+            _state->localPC.store(0);
         }
         [super setFullState:state];
         if(_kickSelection){
@@ -1102,11 +1102,11 @@ Snapshot load(const State& s) noexcept {
 
     }
 }
-- (void)saveSongSubNote:(NSInteger)note {
+- (void)saveSongSubNote:(NSInteger)note { [self saveSongSubNote:note program:[self currentProgram]]; }
+- (void)saveSongSubNote:(NSInteger)note program:(NSInteger)pg {
     @synchronized(self){
-    NSInteger pg=[self currentProgram];
     if(!beat4::validProgram((int)pg)||!beat4::validSub((int)note))return;
-    NSMutableDictionary *entry=[[self currentSong] mutableCopy];entry[@"sub"]=@(note);
+    NSMutableDictionary *entry=[[self songForProgram:pg] mutableCopy];entry[@"sub"]=@(note);
     [self persistSong:entry program:pg];
 
     }
@@ -1203,16 +1203,16 @@ Snapshot load(const State& s) noexcept {
         @"enabled":@(temporary?((draft&1)!=0):beat4::songRampEnabled(song)),@"temporary":@(temporary)};
 }
 - (void)previewRamp:(NSInteger)bars enabled:(BOOL)enabled program:(NSInteger)pc apply:(BOOL)apply {
-    if(pc<0||pc>=64||pc!=[self currentProgram]||bars< -1||bars>20||!beat4::namedSong([self songForProgram:pc]))return;
+    if(pc<0||pc>=64||bars< -1||bars>20||!beat4::namedSong([self songForProgram:pc]))return;
     const int draft=((int)(pc+1)<<6)|((int)(bars+1)<<1)|(enabled&&bars>=0?1:0);
     _state->draftRamp.store(draft);
-    if(apply||bars<0)_state->enqueue(7,(int)pc,draft);
+    if(pc==[self currentProgram]&&(apply||bars<0))_state->enqueue(7,(int)pc,draft);
     _state->revision.fetch_add(1);
 }
 - (void)saveRampForProgram:(NSInteger)pc {
     @synchronized(self){
         int draft=_state->draftRamp.load();
-        if(pc<0||pc>=64||pc!=[self currentProgram]||(draft>>6)-1!=pc)return;
+        if(pc<0||pc>=64||(draft>>6)-1!=pc)return;
         NSMutableDictionary *entry=[[self songForProgram:pc] mutableCopy];
         entry[@"rampBars"]=@(((draft&63)>>1)-1);entry[@"rampEnabled"]=@((draft&1)!=0);
         [self persistSong:entry program:pc];

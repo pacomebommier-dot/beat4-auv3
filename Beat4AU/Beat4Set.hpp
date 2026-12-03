@@ -57,7 +57,7 @@ inline int redLedNote(bool moving,bool setOn) noexcept {
 struct SetEngine {
  ProgramEngine program;
  std::array<int,kSetCount> slots{{-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}};
- bool on=false,restartTerminal=false;
+ bool on=false,restartTerminal=false,advanceFromCursor=false;
  int cursor=-1,activePosition=-1,queuedPosition=-1,reachedPosition=-1;
  RequestOrigin origin=RequestOrigin::None;
  int beforeCursor=-1,beforeActive=-1,beforeQueued=-1,beforeReached=-1;
@@ -78,16 +78,16 @@ struct SetEngine {
  void enable(bool value,const HostPosition& = {}) noexcept {
   if(value&&!on){
    const int playing=positionFor(program.active,activePosition);
-   const int selected=positionFor(program.selected,queuedPosition);
-   const int anchor=selected>=0?selected:playing;
-   if(anchor>=0){cursor=anchor;restartTerminal=false;}
-   if(playing>=0){activePosition=playing;reachedPosition=playing;}
+   if(playing>=0){
+    cursor=activePosition=reachedPosition=playing;
+    restartTerminal=false;advanceFromCursor=true;
+   }
   }
   on=value&&first()>=0;
  }
  ProgramAction request(int pc,RequestOrigin source,int index,const HostPosition& h,const ProgramMemory& m) noexcept {
   if(pc<0||pc>=64)return {};
-  origin=source;queuedPosition=source==RequestOrigin::Set?index:-1;
+  advanceFromCursor=false;origin=source;queuedPosition=source==RequestOrigin::Set?index:-1;
   const bool repeatFromPage=source==RequestOrigin::Page&&!on&&pc==program.active;
   auto a=program.request(pc,source!=RequestOrigin::CircuitQueued,source==RequestOrigin::CircuitQueued,h,m,source==RequestOrigin::Set||repeatFromPage);
   executed(a);return a;
@@ -99,7 +99,7 @@ struct SetEngine {
  }
  ProgramAction play(const HostPosition& h,const ProgramMemory& m) noexcept {
   if(!on||first()<0)return {};
-  int base=program.selected>=0&&origin==RequestOrigin::Set?queuedPosition:cursor;
+  int base=!advanceFromCursor&&program.selected>=0&&origin==RequestOrigin::Set?queuedPosition:cursor;
   int next=-1;
   if(base<0 || restartTerminal || (base>=last()&&(base>=kSetCount||slots[base]<0)))next=first();
   else {for(int i=base+1;i<kSetCount;++i)if(slots[i]>=0){next=i;break;}if(next<0)next=last();}
@@ -108,6 +108,7 @@ struct SetEngine {
  }
  void executed(ProgramAction a) noexcept {
   if(a.activated<0)return;
+  advanceFromCursor=false;
   beforeCursor=cursor;beforeActive=activePosition;beforeQueued=queuedPosition;beforeOrigin=origin;beforeReached=reachedPosition;
   activePosition=origin==RequestOrigin::Set?queuedPosition:-1;
   if(activePosition>=0){if(!restartTerminal)cursor=activePosition;reachedPosition=activePosition;}
@@ -132,7 +133,7 @@ struct SetEngine {
  // Legacy persisted name: restartTerminal now means restart at the first filled
  // occurrence after any RESET, not just after reaching the terminal pad.
  void configure(const std::array<int,kSetCount>& assignments,bool enabled,int position,bool restart) noexcept {
-  slots=assignments;
+  slots=assignments;advanceFromCursor=false;
   cursor=first()<0?-1:(position==-1?-1:(position>=0&&position<kSetCount?position:first()));
   on=enabled&&first()>=0;restartTerminal=restart&&cursor>=0;
   activePosition=-1;reachedPosition=-1;

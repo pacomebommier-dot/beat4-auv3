@@ -55,6 +55,17 @@
    AudioUnitRenderActionFlags flags=0;
    assert(render(&flags,&stamp,128,0,&buffers,input,nil)==noErr);
   };
+  assert([[unit songForProgram:0][@"title"] isEqual:@"Acid"]);
+  assert([[unit songForProgram:17][@"bpm"] intValue]==128);
+  assert([unit.setSnapshot[@"cursor"] intValue]==0);
+  assert([unit.setSnapshot[@"slots"][2] intValue]==56);
+  tick();assert(unit.currentProgram==0);
+  assert(messages.count>=1 && [messages[0][@"bytes"] isEqual:(@[@207,@0])]);
+  const int setupPCs[]={0,4,5,8,10,15,17,55,56,62};
+  for(int i=0;i<10;++i)[unit assignSetPosition:i program:-1];
+  for(int pc : setupPCs)[unit saveSongBPM:0 program:pc];
+  tick();
+  [messages removeAllObjects];[relayMessages removeAllObjects];
   [unit selectProgram:7];tick();assert(unit.currentProgram==7 && messages.count==1);
   assert([songStates.lastObject[@"bytes"] isEqual:(@[@239,@7,@127])]);
   NSArray *expectedPC=@[@207,@7];
@@ -402,11 +413,11 @@
   assert(messages.count==setBefore);
   event.MIDI.data[0]=0x8E;event.MIDI.data[2]=0;tick();input=nullptr;tick();
   assert([messages[messages.count-2][@"bytes"] isEqual:playPress]);
-  // Autosave payload restores configuration and cursor, never queue or transport.
+  // Autosave restores assignments, positions the cursor at the first filled slot and never restores transport.
   [unit performSelector:@selector(persistSetSnapshot)];
   Beat4AudioUnit *restored=[[Beat4AudioUnit alloc]initWithComponentDescription:desc options:0 error:&error];
   assert([restored.setSnapshot[@"slots"] isEqual:unit.setSnapshot[@"slots"]]);
-  assert([restored.setSnapshot[@"cursor"] isEqual:unit.setSnapshot[@"cursor"]]);
+  assert([restored.setSnapshot[@"cursor"] intValue]==1);
   assert(![restored.setSnapshot[@"on"] boolValue]);
   assert([restored.transportSnapshot[@"selectedPC"] intValue]==-1 && ![restored.transportSnapshot[@"moving"] boolValue]);
 
@@ -442,16 +453,19 @@
   NSData *beforeBad=[bankRestored exportConfigurationData:&error];
   error=nil;assert(![bankRestored importConfigurationData:[@"{}" dataUsingEncoding:NSUTF8StringEncoding] error:&error]&&error);
   error=nil;assert([[bankRestored exportConfigurationData:&error] isEqual:beforeBad]);
-  // Restore before rendering, then render: no PC, START or transport restored.
+  // Restore selects ACID/PC 01 once the host callbacks are available, without START.
   NSUInteger midiBefore=messages.count;
   bankRestored.MIDIOutputEventBlock=unit.MIDIOutputEventBlock;
+  bankRestored.musicalContextBlock=unit.musicalContextBlock;
+  bankRestored.transportStateBlock=unit.transportStateBlock;
   assert([bankRestored allocateRenderResourcesAndReturnError:&error]);
   AUInternalRenderBlock bankRender=bankRestored.internalRenderBlock;
   float bankSamples[256]={};AudioBufferList bankBuffers{};bankBuffers.mNumberBuffers=1;bankBuffers.mBuffers[0]={2,sizeof(bankSamples),bankSamples};
   AudioTimeStamp bankStamp{};bankStamp.mFlags=kAudioTimeStampSampleTimeValid;OSStatus bankStatus=0;
   AudioUnitRenderActionFlags bankFlags=0;
   bankStatus=bankRender(&bankFlags,&bankStamp,128,0,&bankBuffers,nullptr,nil);assert(bankStatus==noErr);
-  assert(messages.count==midiBefore&&bankRestored.currentProgram==-1&&[bankRestored.transportSnapshot[@"selectedPC"] intValue]==-1);
+  assert(messages.count>midiBefore&&bankRestored.currentProgram==0&&[bankRestored.transportSnapshot[@"selectedPC"] intValue]==-1);
+  assert([messages[midiBefore][@"bytes"] isEqual:(@[@207,@0])]);
   assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&![bankRestored.setSnapshot[@"on"] boolValue]);
   [bankRestored deallocateRenderResources];
   // Name-only and note-only configuration also mark PC pads; musical colors win.
