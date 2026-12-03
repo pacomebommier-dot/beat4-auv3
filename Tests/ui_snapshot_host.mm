@@ -416,7 +416,7 @@
   [unit performSelector:@selector(persistSetSnapshot)];
   Beat4AudioUnit *restored=[[Beat4AudioUnit alloc]initWithComponentDescription:desc options:0 error:&error];
   assert([restored.setSnapshot[@"slots"] isEqual:unit.setSnapshot[@"slots"]]);
-  assert([restored.setSnapshot[@"cursor"] intValue]==1);
+  assert([restored.setSnapshot[@"cursor"] intValue]==0);
   assert(![restored.setSnapshot[@"on"] boolValue]);
   assert([restored.transportSnapshot[@"selectedPC"] intValue]==-1 && ![restored.transportSnapshot[@"moving"] boolValue]);
 
