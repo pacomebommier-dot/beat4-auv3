@@ -64,6 +64,13 @@
   tick();assert(unit.currentProgram==0);
   assert(songStates.count==1 && [songStates.firstObject[@"bytes"] isEqual:(@[@239,@0,@127])]);
   assert(messages.count>=1 && [messages[0][@"bytes"] isEqual:(@[@207,@0])]);
+  self.window=[[UIWindow alloc]initWithFrame:CGRectMake(0,0,1024,768)];self.window.rootViewController=vc;
+  [self.window makeKeyAndVisible];
+  [vc setValue:@2 forKey:@"page"];[vc updateDisplay:nil];
+  NSArray<UIButton*> *validatedPads=[vc valueForKey:@"pads"];
+  assert([validatedPads[49-33].currentTitle isEqualToString:@"SPEED"]);
+  assert([validatedPads[50-33].currentTitle isEqualToString:@"SPEED"]);
+  assert([validatedPads[57-33].currentTitle isEqualToString:@"Maudit"]);
   NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
   emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
   unit.fullStateForDocument=emptyState;
@@ -130,8 +137,6 @@
   // Existing assertions concern only the unchanged legacy outputs.
   [messages removeObjectsInRange:NSMakeRange(1,messages.count-1)];
   [unit setCycleSteps:32];[unit saveCurrentCycle];
-  self.window=[[UIWindow alloc]initWithFrame:CGRectMake(0,0,1024,768)];self.window.rootViewController=vc;
-  [self.window makeKeyAndVisible];
   // EDIT can browse the ten positions and assign without changing the active PC.
   [vc.view layoutIfNeeded];
   [vc updateDisplay:nil];
@@ -157,7 +162,6 @@
    assert([songControl.currentTitle isEqualToString:name]);
    assert([unit.currentSong[@"title"] isEqualToString:@"R10 NATIVE TEST"]);
    [unit saveSongTitle:@"" program:index+6];
-
   }
   assert([unit.setSnapshot[@"slots"][8] intValue]==14);
   assert([unit.setSnapshot[@"slots"][9] intValue]==15);

@@ -796,7 +796,8 @@ static UIColor *circuitColor(NSInteger index){
 
     if(self.canvas.showBars!=(self.page==0)){self.canvas.showBars=self.page==0;[self.canvas setNeedsDisplay];}
     NSDictionary *state=self.frameSnapshot ?: [self.unit transportSnapshot];
-    int active=self.setEditing?(int)self.editedPC:[state[@"pg"] intValue],selected=[state[@"selectedPC"] intValue];
+    const int active=[state[@"pg"] intValue],selected=[state[@"selectedPC"] intValue];
+    const int displayed=self.setEditing?(int)self.editedPC:active;
     for(int i=0;i<32;++i){
         UIButton *pad=_pads[i];pad.hidden=self.page==0;int pc=((int)self.page-1)*32+i;
         NSDictionary *song=[self.unit songForProgram:pc];NSString *name=song[@"title"];
@@ -809,9 +810,9 @@ static UIColor *circuitColor(NSInteger index){
         const CGFloat font=MAX(9,MIN(15,pad.bounds.size.width*.30));pad.titleLabel.font=Mono(configured?.8*font:font);
         pad.backgroundColor=color>=0?circuitColor(color):(configured?RGB(27,50,35):RGB(25,29,26));
         [pad setTitleColor:color<0?RGB(190,196,187):(color==1||color>=5?RGB(16,16,16):UIColor.whiteColor) forState:UIControlStateNormal];
-        pad.layer.borderWidth=pc==active||pc==selected?2:0;
-        pad.layer.borderColor=(pc==active?UIColor.whiteColor:RGB(235,155,65)).CGColor;
-        pad.accessibilityLabel=[NSString stringWithFormat:@"PCh %02d %@ %@",pc+1,configured?name:@"",pc==active?@"ACTIF":pc==selected?@"EN ATTENTE":@""];
+        pad.layer.borderWidth=pc==displayed||pc==selected?2:0;
+        pad.layer.borderColor=(pc==displayed?UIColor.whiteColor:RGB(235,155,65)).CGColor;
+        pad.accessibilityLabel=[NSString stringWithFormat:@"PCh %02d %@ %@",pc+1,configured?name:@"",pc==displayed?(self.setEditing?@"EN ÉDITION":@"ACTIF"):pc==selected?@"EN ATTENTE":@""];
     }
     NSDictionary *set=[self.unit setSnapshot];NSArray *slots=set[@"slots"];
     const int cursor=[set[@"cursor"] intValue];
