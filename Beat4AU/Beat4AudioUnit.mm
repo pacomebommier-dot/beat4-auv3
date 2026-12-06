@@ -94,7 +94,7 @@ struct State {
     beat4::RelayClock relayClock;beat4::RelayDelivery relayDelivery;
     std::atomic<uint64_t> relaySent{0},relayTransitions{0},relayFailures{0},relayCanceled{0},relayDropped{0};std::atomic<int> relayStatus{0};
     uint32_t relayLastSettings=~uint32_t(0);bool relayLastMoving=false,relayLastValid=false;double relayLastBeat=-1e20,relayLastOrigin=-1e20;
-    std::atomic<int> draftRamp{0};
+    std::array<std::atomic<int>,64> draftRamps{};
     std::array<std::atomic<int>,64> xoneRampSettings{};
     int xoneRampShown=-1;
     int xoneRampDraft(int pc,int draft) const noexcept {
@@ -439,9 +439,10 @@ Snapshot load(const State& s) noexcept {
             s->memories.rampBars[i]=s->rampBars[i].load();
         }
         auto loadRampDraft=[&]{
-            const int draft=s->draftRamp.load();
-            const int pc=(draft>>6)-1;
-            if(pc>=0&&pc==s->engine.active)s->memories.rampBars[pc]=(draft&1)?((draft&63)>>1)-1:-1;
+            const int pc=s->engine.active;
+            if(pc<0)return;
+            const int draft=s->draftRamps[pc].load();
+            if(draft)s->memories.rampBars[pc]=(draft&1)?((draft&63)>>1)-1:-1;
         };
         loadRampDraft();
         s->relayClock.observe(position);
@@ -488,8 +489,7 @@ Snapshot load(const State& s) noexcept {
             }
             if(a.activated>=0){
                 if(previousActive>=0&&previousActive!=a.activated){
-                    int draft=s->draftRamp.load();
-                    if((draft>>6)-1==previousActive)s->draftRamp.compare_exchange_strong(draft,0);
+                    s->draftRamps[previousActive].store(0);
                     s->memories.rampBars[previousActive]=s->rampBars[previousActive].load();
                 }
                 s->journal.write(3,a.activated,a.sendPC?1:0,beat);previousActive=a.activated;
@@ -577,9 +577,12 @@ Snapshot load(const State& s) noexcept {
                 }
             }
             if(e->MIDI.length==3 && beat4::xoneRampPress(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2])){
-                int draft=s->draftRamp.load();
-                const int next=s->xoneRampDraft(s->engine.active,draft);
-                if(next && s->draftRamp.compare_exchange_strong(draft,next)){
+                const int active=s->engine.active;
+                if(active<0)continue;
+                auto &ramp=s->draftRamps[active];
+                int draft=ramp.load();
+                const int next=s->xoneRampDraft(active,draft);
+                if(next && ramp.compare_exchange_strong(draft,next)){
                     loadRampDraft();
                     s->revision.fetch_add(1);
                     if(moving)
@@ -682,10 +685,10 @@ Snapshot load(const State& s) noexcept {
             s->presetTimeline.cancelQueue();
         }
 
-        if(midiOut && (presetActive!=s->presetActiveSent || presetQueued!=s->presetQueuedSent ||
+        if(midiOut && presetActive>=0 && (presetActive!=s->presetActiveSent || presetQueued!=s->presetQueuedSent ||
                        s->gestureClock-s->presetStateSentAt>=1)){
             // Private cable 4 carries both PCH indices atomically. 127 means absent.
-            const uint8_t songState[3]={0xEF, static_cast<uint8_t>(presetActive<0?127:presetActive),
+            const uint8_t songState[3]={0xEF, static_cast<uint8_t>(presetActive),
                                       static_cast<uint8_t>(presetQueued<0?127:presetQueued)};
             if(midiOut(sampleTime,4,3,songState)==noErr){
                 s->presetActiveSent=presetActive;
@@ -733,7 +736,8 @@ Snapshot load(const State& s) noexcept {
             }
         }
         if(midiOut){
-            const bool showRamp=s->xoneRampDraft(s->engine.active,s->draftRamp.load())!=0;
+            const int active=s->engine.active;
+            const bool showRamp=active>=0&&s->xoneRampDraft(active,s->draftRamps[active].load())!=0;
             if(s->xoneRampShown!=showRamp){
                 const uint8_t bytes[3]={static_cast<uint8_t>(showRamp?0x9E:0x8E),
                     beat4::xoneRampAmberNote,static_cast<uint8_t>(showRamp?127:0)};
@@ -991,7 +995,7 @@ Snapshot load(const State& s) noexcept {
             [NSUserDefaults.standardUserDefaults setObject:set forKey:@"beat4.set.v1"];
         }
         if(configuration[@"songs"]){
-            _state->draftRamp.store(0);
+            for(auto &draft:_state->draftRamps)draft.store(0);
             _songCache=beat4::mergeSongPatches(replace?@{}:_songCache,configuration[@"songs"]);
             for(int pc=0;pc<64;++pc){
                 NSDictionary *entry=_songCache[[NSString stringWithFormat:@"%d",pc]];
@@ -1199,26 +1203,28 @@ Snapshot load(const State& s) noexcept {
 }
 - (NSDictionary *)rampForProgram:(NSInteger)pc {
     NSDictionary *song=[self songForProgram:pc];
-    int draft=_state->draftRamp.load();
-    BOOL temporary=pc>=0&&(draft>>6)-1==pc;
+    const int draft=pc>=0&&pc<64?_state->draftRamps[pc].load():0;
+    BOOL temporary=draft!=0;
     return @{@"bars":@(temporary?((draft&63)>>1)-1:beat4::songRampBars(song)),
         @"enabled":@(temporary?((draft&1)!=0):beat4::songRampEnabled(song)),@"temporary":@(temporary)};
 }
 - (void)previewRamp:(NSInteger)bars enabled:(BOOL)enabled program:(NSInteger)pc apply:(BOOL)apply {
     if(pc<0||pc>=64||bars< -1||bars>20||!beat4::namedSong([self songForProgram:pc]))return;
     const int draft=((int)(pc+1)<<6)|((int)(bars+1)<<1)|(enabled&&bars>=0?1:0);
-    _state->draftRamp.store(draft);
+    _state->draftRamps[pc].store(draft);
     if(pc==[self currentProgram]&&(apply||bars<0))_state->enqueue(7,(int)pc,draft);
     _state->revision.fetch_add(1);
 }
 - (void)saveRampForProgram:(NSInteger)pc {
     @synchronized(self){
-        int draft=_state->draftRamp.load();
-        if(pc<0||pc>=64||(draft>>6)-1!=pc)return;
+        if(pc<0||pc>=64)return;
+        auto &ramp=_state->draftRamps[pc];
+        int draft=ramp.load();
+        if(!draft)return;
         NSMutableDictionary *entry=[[self songForProgram:pc] mutableCopy];
         entry[@"rampBars"]=@(((draft&63)>>1)-1);entry[@"rampEnabled"]=@((draft&1)!=0);
         [self persistSong:entry program:pc];
-        _state->draftRamp.compare_exchange_strong(draft,0);
+        ramp.compare_exchange_strong(draft,0);
     }
 }
 - (void)savePadColor:(NSString *)color program:(NSInteger)pc {

@@ -29,10 +29,10 @@
   AudioComponentDescription desc={kAudioUnitType_MusicDevice,'bt04','B4MT',0,0};
   Beat4AudioUnit *unit=(Beat4AudioUnit*)[vc createAudioUnitWithComponentDescription:desc error:&error];
   assert(unit && !error);
-  __block BOOL moving=NO;__block double beat=0,hostBPM=128;
+  __block BOOL moving=NO, musicalReady=NO;__block double beat=0,hostBPM=128;
   unit.musicalContextBlock=^BOOL(double *tempo,double *num,NSInteger *den,double *position,NSInteger *offset,double *downbeat){
    if(tempo)*tempo=hostBPM;if(num)*num=4;if(den)*den=4;if(position)*position=beat;
-   if(offset)*offset=0;if(downbeat)*downbeat=std::floor(beat/4)*4;return YES;
+   if(offset)*offset=0;if(downbeat)*downbeat=std::floor(beat/4)*4;return musicalReady;
   };
   unit.transportStateBlock=^BOOL(AUHostTransportStateFlags *flags,double *sample,double *start,double *end){
    if(flags)*flags=moving?AUHostTransportStateMoving:(AUHostTransportStateFlags)0;
@@ -59,7 +59,10 @@
   assert([[unit songForProgram:17][@"bpm"] intValue]==128);
   assert([unit.setSnapshot[@"cursor"] intValue]==0);
   assert([unit.setSnapshot[@"slots"][2] intValue]==56);
+  tick();assert(songStates.count==0);
+  musicalReady=YES;
   tick();assert(unit.currentProgram==0);
+  assert(songStates.count==1 && [songStates.firstObject[@"bytes"] isEqual:(@[@239,@0,@127])]);
   assert(messages.count>=1 && [messages[0][@"bytes"] isEqual:(@[@207,@0])]);
   NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
   emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
@@ -127,10 +130,45 @@
   // Existing assertions concern only the unchanged legacy outputs.
   [messages removeObjectsInRange:NSMakeRange(1,messages.count-1)];
   [unit setCycleSteps:32];[unit saveCurrentCycle];
-  moving=YES;beat=1;tick();[unit selectProgram:39];tick();
-  assert([unit.transportSnapshot[@"selectedPC"] intValue]==39 && messages.count==1);
   self.window=[[UIWindow alloc]initWithFrame:CGRectMake(0,0,1024,768)];self.window.rootViewController=vc;
   [self.window makeKeyAndVisible];
+  // EDIT can browse the ten positions and assign without changing the active PC.
+  [vc.view layoutIfNeeded];
+  [vc updateDisplay:nil];
+  NSArray<UIButton*> *miniForEdit=[vc valueForKey:@"setPads"];
+  UIButton *editor=[vc valueForKey:@"setEditButton"];
+  UIButton *songControl=[vc valueForKey:@"songButton"];
+  [editor sendActionsForControlEvents:UIControlEventTouchUpInside];
+  NSArray<UIButton*> *programPads=[vc valueForKey:@"pads"];
+  for(int index=8;index<10;++index){
+   UIButton *pad=miniForEdit[index];
+   CGPoint center=[pad convertPoint:CGPointMake(CGRectGetMidX(pad.bounds),CGRectGetMidY(pad.bounds)) toView:vc.view];
+   assert([vc.view hitTest:center withEvent:nil]==pad);
+   [pad sendActionsForControlEvents:UIControlEventTouchUpInside];
+   [programPads[index+6] sendActionsForControlEvents:UIControlEventTouchUpInside];
+   tick();[vc updateDisplay:nil];
+   NSArray *assigned=unit.setSnapshot[@"slots"];
+   assert([assigned[index] intValue]==index+6);
+   assert([songControl.currentTitle isEqualToString:@"UNKNOWN"]);
+   assert(unit.currentProgram==7);
+   assert(messages.count==1);
+   NSString *name=[NSString stringWithFormat:@"Recette %d",index+1];
+   [unit saveSongTitle:name program:index+6];[vc updateDisplay:nil];
+   assert([songControl.currentTitle isEqualToString:name]);
+   assert([unit.currentSong[@"title"] isEqualToString:@"R10 NATIVE TEST"]);
+   [unit saveSongTitle:@"" program:index+6];
+
+  }
+  assert([unit.setSnapshot[@"slots"][8] intValue]==14);
+  assert([unit.setSnapshot[@"slots"][9] intValue]==15);
+  [miniForEdit[8] sendActionsForControlEvents:UIControlEventTouchUpInside];tick();
+  assert([unit.setSnapshot[@"slots"][8] intValue]==14);
+  [unit assignSetPosition:8 program:-1];
+  [unit assignSetPosition:9 program:-1];
+  tick();
+  [editor sendActionsForControlEvents:UIControlEventTouchUpInside];
+  moving=YES;beat=1;tick();[unit selectProgram:39];tick();
+  assert([unit.transportSnapshot[@"selectedPC"] intValue]==39 && messages.count==1);
   NSString *directory=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/R10"];
   [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:&error];
   assert(!error);
@@ -206,32 +244,8 @@
    assert(!pad.hidden && pad.frame.size.height>=viewTitle.font.capHeight);
    assert(CGRectGetMinX(pad.frame)>=CGRectGetMaxX(viewTitle.frame));
   }
-  // The last two SET positions must be reachable and name the assigned PC,
-  // even while a different PC is active and another PC is queued.
-  UIButton *editor=[vc valueForKey:@"setEditButton"];
-  UIButton *songControl=[vc valueForKey:@"songButton"];
   [editor sendActionsForControlEvents:UIControlEventTouchUpInside];
-  NSArray<UIButton*> *programPads=[vc valueForKey:@"pads"];
-  for(int index=8;index<10;++index){
-   UIButton *pad=mini[index];
-   CGPoint center=[pad convertPoint:CGPointMake(CGRectGetMidX(pad.bounds),CGRectGetMidY(pad.bounds)) toView:vc.view];
-   assert([vc.view hitTest:center withEvent:nil]==pad);
-   [pad sendActionsForControlEvents:UIControlEventTouchUpInside];
-   [programPads[index+6] sendActionsForControlEvents:UIControlEventTouchUpInside];
-   tick();[vc updateDisplay:nil];
-   NSArray *assigned=unit.setSnapshot[@"slots"];
-   assert([assigned[index] intValue]==index+6);
-   assert([songControl.currentTitle isEqualToString:@"UNKNOWN"]);
-   assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==39);
-   assert(messages.count==1);
-   NSString *name=[NSString stringWithFormat:@"Recette %d",index+1];
-   [unit saveSongTitle:name program:index+6];[vc updateDisplay:nil];
-   assert([songControl.currentTitle isEqualToString:name]);
-   assert([unit.currentSong[@"title"] isEqualToString:@"R10 NATIVE TEST"]);
-   [unit saveSongTitle:@"" program:index+6];
-   [unit assignSetPosition:index program:-1];tick();
-  }
-  [editor sendActionsForControlEvents:UIControlEventTouchUpInside];
+  assert(![[vc valueForKey:@"setEditing"] boolValue] && [vc valueForKey:@"editWarningColor"]);
   [vc setValue:@0 forKey:@"page"];[vc updateDisplay:nil];
   AURenderEvent event{};event.head.eventType=AURenderEventMIDI;event.head.eventSampleTime=AUEventSampleTimeImmediate;
   event.MIDI.length=2;event.MIDI.data[0]=0xCF;event.MIDI.data[1]=103;input=&event;tick();
@@ -265,6 +279,13 @@
    assert(([messages[before+1][@"bytes"] isEqual:@[@238,@(bend&127),@(bend>>7)]]));
    tick();assert(messages.count==before+2);
   }
+  [unit previewRamp:2 enabled:YES program:0 apply:NO];
+  [unit previewRamp:4 enabled:NO program:1 apply:NO];
+  assert([[unit rampForProgram:0][@"bars"] intValue]==2);
+  assert([[unit rampForProgram:1][@"bars"] intValue]==4);
+  [unit saveRampForProgram:0];
+  assert(![[unit rampForProgram:0][@"temporary"] boolValue]);
+  assert([[unit rampForProgram:1][@"temporary"] boolValue]);
   const NSUInteger beforeUnknown=messages.count;
   [unit selectProgram:3];tick();assert(messages.count==beforeUnknown+1); // PC only
   // Real single-byte render events from Circuit. Host changes are applied
