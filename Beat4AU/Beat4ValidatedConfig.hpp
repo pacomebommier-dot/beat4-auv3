@@ -10,7 +10,7 @@ inline constexpr char kValidatedConfig[] = R"BEAT4({
     "slots": [
       1,
       18,
-      57,
+      50,
       16,
       11,
       63,
@@ -249,8 +249,8 @@ inline constexpr char kValidatedConfig[] = R"BEAT4({
       "sub": "C"
     },
     {
-      "bpm": 131,
-      "name": "SPEED",
+      "bpm": 120,
+      "name": "Maudit",
       "pcMode": -1,
       "queue": 0,
       "song": 50,
@@ -279,8 +279,8 @@ inline constexpr char kValidatedConfig[] = R"BEAT4({
       "sub": "C#"
     },
     {
-      "bpm": 120,
-      "name": "Maudit",
+      "bpm": 131,
+      "name": "SPEED",
       "pcMode": -1,
       "queue": 0,
       "song": 57,
