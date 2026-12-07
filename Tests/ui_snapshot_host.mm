@@ -218,8 +218,15 @@
     UIButton *kick=[vc valueForKey:@"kickButton"],*note=[vc valueForKey:@"noteButton"];
     UILabel *sub=[vc valueForKey:@"subLabel"],*level=[vc valueForKey:@"levelLabel"];
     CGFloat textCenter=capCenter(kick,kick.titleLabel.font);
-    assert(std::abs(capCenter(sub,sub.font)-textCenter)<.01);
-    assert(std::abs(capCenter(note,note.titleLabel.font)-textCenter)<.01);
+    UILabel *rackLabel=[vc valueForKey:@"rackLabel"],*floorLabel=[vc valueForKey:@"floorLabel"];
+    const CGFloat songCenter=capCenter(sub,sub.font);
+    assert(std::abs(capCenter(note,note.titleLabel.font)-songCenter)<.01);
+    assert(std::abs(capCenter(rackLabel,rackLabel.font)-songCenter)<.01);
+    assert(std::abs(capCenter(floorLabel,floorLabel.font)-songCenter)<.01);
+    assert(std::abs(capCenter(rackButton,rackButton.titleLabel.font)-songCenter)<.01);
+    assert(std::abs(capCenter(floorButton,floorButton.titleLabel.font)-songCenter)<.01);
+    assert(CGRectGetMaxX(floorButton.frame)<=size.width+0.1);
+    assert(CGRectGetMaxY(floorButton.frame)<=size.height+0.1);
     assert(std::abs(capCenter(level,level.font)-trackCenter)<.01);
     if(size.width>size.height)assert(std::abs(textCenter-trackCenter)<.01);
     UILabel *title=[vc valueForKey:@"host"];
