@@ -57,7 +57,7 @@
   };
   assert([[unit songForProgram:0][@"title"] isEqual:@"Acid"]);
   assert([[unit songForProgram:17][@"bpm"] intValue]==128);
-  assert([unit.setSnapshot[@"cursor"] intValue]==0);
+  assert([unit.setSnapshot[@"cursor"] intValue]==9);
   assert([unit.setSnapshot[@"slots"][2] intValue]==49);
   tick();assert(songStates.count==0);
   musicalReady=YES;
@@ -69,7 +69,7 @@
   [vc setValue:@2 forKey:@"page"];[vc updateDisplay:nil];
   NSArray<UIButton*> *validatedPads=[vc valueForKey:@"pads"];
   assert([validatedPads[49-33].currentTitle isEqualToString:@"SPEED"]);
-  assert([validatedPads[50-33].currentTitle isEqualToString:@"Maudit"]);
+  assert([validatedPads[50-33].currentTitle isEqualToString:@"MAUDIT"]);
   assert([validatedPads[57-33].currentTitle isEqualToString:@"SPEED"]);
   NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
   emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];

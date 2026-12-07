@@ -396,8 +396,7 @@ static UIColor *circuitColor(NSInteger index){
             [actions addObject:[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__kindof UIAction *act){
                 (void)act;
                 NSInteger program=[weakSelf songNameProgram];
-                [weakSelf.unit saveSongSubNote:i program:program];
-                [weakSelf.unit saveKoalaValue:mode key:@"scaleMode" program:program];
+                [weakSelf.unit saveSongSubNote:i mode:mode program:program];
                 [weakSelf refreshSong];
             }]];
         }

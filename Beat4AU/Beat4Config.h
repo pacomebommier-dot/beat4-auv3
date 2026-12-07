@@ -29,7 +29,7 @@ inline NSDictionary *parseConfigurationData(NSData *data,NSError **error){
  NSDictionary *d=root;
  if(![d[@"format"] isEqual:@"BEAT4_CONFIG"]||!configNumber(d[@"version"],1,2)||!configKeys(d,@[@"format",@"version",@"songs",@"set"]))return configError(error,@"Format ou version de configuration non reconnu.");
  if(!d[@"songs"]&&!d[@"set"])return configError(error,@"Aucun SONG ni SET dans ce fichier.");
- NSMutableDictionary *result=[NSMutableDictionary new],*patches=[NSMutableDictionary new];
+ NSMutableDictionary *result=[@{@"version":d[@"version"]} mutableCopy],*patches=[NSMutableDictionary new];
  if(d[@"songs"]){
   if(![d[@"songs"] isKindOfClass:NSArray.class]||[d[@"songs"] count]>64)return configError(error,@"La liste SONGS doit contenir au plus 64 entrées.");
   for(id item in d[@"songs"]){

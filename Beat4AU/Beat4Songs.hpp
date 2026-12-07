@@ -23,11 +23,6 @@ inline const char* noteName(int pitchClass) noexcept {
     static constexpr const char* names[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     return validSub(pitchClass) ? names[pitchClass] : "--";
 }
-inline int floorForNote(int root,int octave,int note) noexcept {
-    if(!validSub(root)||note<0||note>127)return octave;
-    // The existing SUB convention uses C1 = MIDI 24.
-    return std::min(octave,std::max(0,(note-12-root)/12));
-}
 inline double subFrequency(int pitchClass) noexcept {
     // MIDI C1 is 24, hence F1 is MIDI 29 -> 43.65 Hz.
     if (!validSub(pitchClass)) return 43.653528929; // neutral sound until song known

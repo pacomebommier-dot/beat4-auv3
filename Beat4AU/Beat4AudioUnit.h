@@ -8,6 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSData *)exportConfigurationData:(NSError * _Nullable * _Nullable)error;
 - (NSDictionary<NSString *, NSNumber *> *)transportSnapshot;
 - (uint64_t)displayRevision;
+- (void)saveSongSubNote:(NSInteger)note mode:(NSString*)mode program:(NSInteger)pc;
 - (void)saveKoalaValue:(id)value key:(NSString*)key program:(NSInteger)pc;
 - (void)persistFloorChanges;
 - (NSInteger)currentProgram;
