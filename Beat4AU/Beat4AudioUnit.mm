@@ -84,6 +84,14 @@ struct State {
     std::atomic<int> currentPG{-1};
     std::atomic<bool> loadAcid{true};
     std::array<std::atomic<int>,128> notes;
+    std::array<std::atomic<int>,128> floors{},koalaRack{},majorScale{};
+    int koalaSent=-1,koalaProgram=-2;
+    void loadKoala(int pc,NSDictionary *song) {
+        floors[pc].store([song[@"floor"] intValue]);
+        const NSUInteger rack=[beat4::koalaRacks() indexOfObject:song[@"rack"]?:NSNull.null];
+        koalaRack[pc].store(rack==NSNotFound?0:static_cast<int>(rack));
+        majorScale[pc].store([song[@"scaleMode"] isEqual:@"maj"]);
+    }
     std::array<std::atomic<double>,128> tempos;
     std::atomic<float> kickLevel{0.60f}, sidechainDepth{0.f};
     std::array<double,2> kickResetFlashUntil{};
@@ -286,6 +294,7 @@ Snapshot load(const State& s) noexcept {
         (void)stop;const int pc=key.intValue;
         s->tempos[pc].store([entry[@"bpm"] doubleValue]);
         s->notes[pc].store([entry[@"sub"] intValue]);
+        s->loadKoala(pc,entry);
         s->queues[pc].store([entry[@"queue"] intValue]);
         s->cycleSteps[pc].store([entry[@"steps"] intValue]==32?32:16);
         s->rampBars[pc].store(beat4::songTempoRamp(entry));
@@ -309,7 +318,23 @@ Snapshot load(const State& s) noexcept {
     return self;
 }
 - (void)dealloc {if(_setPersistenceTimer)dispatch_source_cancel(_setPersistenceTimer);}
+- (void)persistFloorChanges {
+    @synchronized(self){
+        BOOL changed=NO;
+        for(NSString *key in [_songCache allKeys]){
+            const int pc=key.intValue;
+            if(pc<0||pc>=64)continue;
+            NSDictionary *song=_songCache[key];
+            const int floor=_state->floors[pc].load();
+            if([song[@"floor"] intValue]==floor)continue;
+            NSMutableDictionary *updated=[song mutableCopy];updated[@"floor"]=@(floor);
+            _songCache[key]=updated;changed=YES;
+        }
+        if(changed)beat4::writeSongStore(NSUserDefaults.standardUserDefaults,[_songCache copy]);
+    }
+}
 - (void)persistSetSnapshot {
+    [self persistFloorChanges];
     const uint64_t bits=_state->setPublished.load();
     const int reached=_state->setReached.load();
     const int cursor=_state->setCursor.load();
@@ -353,6 +378,7 @@ Snapshot load(const State& s) noexcept {
     _state->presetQueuedSent=-2;
     _state->presetStateSentAt=-1;
     _state->presetTimeline.reset();
+    _state->koalaSent=-1;_state->koalaProgram=-2;
     _state->presetProgressSent=-2;
     _state->presetProgressSentAt=-1;
     _state->transportPulse=beat4::TransportPulse{};_state->lastTempoSent=0;
@@ -547,6 +573,17 @@ Snapshot load(const State& s) noexcept {
                         s->incidentAlerts.write(incident.kind,incident.value,s->incidentMode,s->gestureClock);break;
                     default:
                         s->incidentTrace.write(incident.kind,incident.value,s->incidentMode,s->gestureClock);break;
+                }
+                continue;
+            }
+            if(e->MIDI.data[0]==0x92 && e->MIDI.length==3 && e->MIDI.data[2]>0){
+                const int pc=s->engine.active;
+                if(pc>=0&&pc<64){
+                    const int root=s->notes[pc].load();
+                    int octave=s->floors[pc].load();
+                    const int lower=beat4::floorForNote(root,octave,e->MIDI.data[1]);
+                    if(lower<octave&&s->floors[pc].compare_exchange_strong(octave,lower))
+                        s->revision.fetch_add(1);
                 }
                 continue;
             }
@@ -822,6 +859,20 @@ Snapshot load(const State& s) noexcept {
             s->kickSidechain.reset();
             duck=0;
         }
+        if(midiOut){
+            const int pc=s->engine.active;
+            int word=12;
+            if(pc>=0&&pc<64){
+                const int root=s->notes[pc].load();
+                if(beat4::validSub(root))
+                    word=root|(s->majorScale[pc].load()<<4)|(s->koalaRack[pc].load()<<5)|(s->floors[pc].load()<<8);
+            }
+            if(word!=s->koalaSent||pc!=s->koalaProgram){
+                // Preset Song State, pitch bend on channel 4.
+                const uint8_t bytes[3]={0xE3,static_cast<uint8_t>(word&127),static_cast<uint8_t>(word>>7)};
+                if(midiOut(sampleTime,4,3,bytes)==noErr){s->koalaSent=word;s->koalaProgram=pc;}
+            }
+        }
         const int duckWord=beat4::kickDuckMIDI(duck);
         if(midiOut && (duckWord!=s->duckSent || (duckWord>0 && s->gestureClock-s->duckSentAt>=.04))){
             // Private Preset Song State cable, channel 2 pitch bend. Channel 1
@@ -1001,6 +1052,7 @@ Snapshot load(const State& s) noexcept {
                 NSDictionary *entry=_songCache[[NSString stringWithFormat:@"%d",pc]];
                 _state->tempos[pc].store([entry[@"bpm"] doubleValue]);
                 _state->notes[pc].store(entry?[entry[@"sub"] intValue]:-1);
+                _state->loadKoala(pc,entry);
                 _state->queues[pc].store([entry[@"queue"] intValue]);
                 _state->cycleSteps[pc].store([entry[@"steps"] intValue]==32?32:16);
                 _state->rampBars[pc].store(beat4::songTempoRamp(entry));
@@ -1017,7 +1069,7 @@ Snapshot load(const State& s) noexcept {
     return configuration?[self applyConfiguration:configuration replaceSongs:NO error:error]:NO;
 }
 - (NSData*)exportConfigurationData:(NSError**)error {
-    @synchronized(self){return beat4::configurationData([_songCache copy],[self setSnapshot],error);}
+    @synchronized(self){[self persistFloorChanges];return beat4::configurationData([_songCache copy],[self setSnapshot],error);}
 }
 - (NSDictionary*)fullState {
     @synchronized(self){
@@ -1117,6 +1169,25 @@ Snapshot load(const State& s) noexcept {
 
     }
 }
+- (void)saveKoalaValue:(id)value key:(NSString*)key program:(NSInteger)pc {
+    @synchronized(self){
+        if(pc<0||pc>=64)return;
+        if([key isEqual:@"scaleMode"]){
+            if(![value isEqual:@"maj"]&&![value isEqual:@"min"])return;
+            _state->majorScale[pc].store([value isEqual:@"maj"]);
+        }else if([key isEqual:@"rack"]){
+            const NSUInteger rack=[beat4::koalaRacks() indexOfObject:value];
+            if(rack==NSNotFound)return;
+            _state->koalaRack[pc].store(static_cast<int>(rack));
+        }else if([key isEqual:@"floor"]){
+            if(!beat4::configNumber(value,0,4))return;
+            _state->floors[pc].store([value intValue]);
+        }else return;
+        NSMutableDictionary *song=[[self songForProgram:pc] mutableCopy];
+        song[key]=value;
+        [self persistSong:song program:pc];
+    }
+}
 - (BOOL)installKickData:(NSData *)data {
     if(!data.length || data.length>8*1024*1024)return NO;
     if(data.length<12)return NO;
@@ -1197,7 +1268,12 @@ Snapshot load(const State& s) noexcept {
 }
 - (NSDictionary*)songForProgram:(NSInteger)pc {
     @synchronized(self){
-    return _songCache[[NSString stringWithFormat:@"%ld",(long)pc]] ?: @{@"title":@"UNKNOWN",@"bpm":@0,@"sub":@(-1)};
+    NSDictionary *song=_songCache[[NSString stringWithFormat:@"%ld",(long)pc]] ?: @{@"title":@"UNKNOWN",@"bpm":@0,@"sub":@(-1)};
+    if(pc<0||pc>=64)return song;
+    const int floor=_state->floors[pc].load();
+    if(song[@"floor"]&&[song[@"floor"] intValue]==floor)return song;
+    NSMutableDictionary *visible=[song mutableCopy];visible[@"floor"]=@(floor);
+    return visible;
 
     }
 }

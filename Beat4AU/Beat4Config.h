@@ -20,13 +20,14 @@ inline int configNote(id x){
  NSDictionary *names=@{@"C":@0,@"DO":@0,@"C#":@1,@"DO#":@1,@"DB":@1,@"REB":@1,@"D":@2,@"RE":@2,@"D#":@3,@"RE#":@3,@"EB":@3,@"MIB":@3,@"E":@4,@"MI":@4,@"F":@5,@"FA":@5,@"F#":@6,@"FA#":@6,@"GB":@6,@"SOLB":@6,@"G":@7,@"SOL":@7,@"G#":@8,@"SOL#":@8,@"AB":@8,@"LAB":@8,@"A":@9,@"LA":@9,@"A#":@10,@"LA#":@10,@"BB":@10,@"SIB":@10,@"B":@11,@"SI":@11};
  return names[s]?[names[s] intValue]:-2;
 }
+inline NSArray *koalaRacks(){return @[@"A1",@"A2",@"B1",@"B2",@"C1",@"C2",@"D1",@"D2"];}
 inline NSArray *rampPaletteNames(){return @[@"rouge",@"moutarde",@"vert-fonce",@"rose",@"bleu",@"saumon",@"vert-vif",@"orange"];}
 inline NSDictionary *parseConfigurationData(NSData *data,NSError **error){
  if(!data||data.length>1024*1024)return configError(error,@"Fichier absent ou trop volumineux (maximum 1 Mo).");
  id root=[NSJSONSerialization JSONObjectWithData:data options:0 error:error];
  if(![root isKindOfClass:NSDictionary.class])return configError(error,@"Le fichier doit contenir une configuration JSON BEAT4.");
  NSDictionary *d=root;
- if(![d[@"format"] isEqual:@"BEAT4_CONFIG"]||!configNumber(d[@"version"],1,1)||!configKeys(d,@[@"format",@"version",@"songs",@"set"]))return configError(error,@"Format ou version de configuration non reconnu.");
+ if(![d[@"format"] isEqual:@"BEAT4_CONFIG"]||!configNumber(d[@"version"],1,2)||!configKeys(d,@[@"format",@"version",@"songs",@"set"]))return configError(error,@"Format ou version de configuration non reconnu.");
  if(!d[@"songs"]&&!d[@"set"])return configError(error,@"Aucun SONG ni SET dans ce fichier.");
  NSMutableDictionary *result=[NSMutableDictionary new],*patches=[NSMutableDictionary new];
  if(d[@"songs"]){
@@ -34,7 +35,7 @@ inline NSDictionary *parseConfigurationData(NSData *data,NSError **error){
   for(id item in d[@"songs"]){
    if(![item isKindOfClass:NSDictionary.class])return configError(error,@"Entrée SONG invalide.");
    NSDictionary *row=item;
-   if(!configKeys(row,@[@"song",@"name",@"bpm",@"sub",@"steps",@"queue",@"pcMode",@"rampBars",@"rampEnabled",@"padColor",@"relayEnabled",@"relayBars",@"relayFadeBars"])||!configNumber(row[@"song"],1,64)||row.count<2)return configError(error,@"SONG attendu : numéro 1–64 et au moins un champ reconnu.");
+   if(!configKeys(row,@[@"song",@"name",@"bpm",@"sub",@"rack",@"floor",@"steps",@"queue",@"pcMode",@"rampBars",@"rampEnabled",@"padColor",@"relayEnabled",@"relayBars",@"relayFadeBars"])||!configNumber(row[@"song"],1,64)||row.count<2)return configError(error,@"SONG attendu : numéro 1–64 et au moins un champ reconnu.");
    NSString *key=[NSString stringWithFormat:@"%d",[row[@"song"] intValue]-1];
    if(patches[key])return configError(error,@"Un numéro SONG apparaît plusieurs fois.");
    NSMutableDictionary *p=[NSMutableDictionary new];
@@ -45,7 +46,28 @@ inline NSDictionary *parseConfigurationData(NSData *data,NSError **error){
     p[@"title"]=name;
    }
    if(row[@"bpm"]){if(!configNumber(row[@"bpm"],0,240)||([row[@"bpm"] intValue]>0&&[row[@"bpm"] intValue]<20))return configError(error,@"BPM attendu : entier 20–240, ou 0 pour non renseigné.");p[@"bpm"]=row[@"bpm"];}
-   if(row[@"sub"]){int note=configNote(row[@"sub"]);if(note< -1)return configError(error,@"SUB attendu : une note seule (C, Do, Ré, Do#…), ou --.");p[@"sub"]=@(note);}
+   if(row[@"sub"]){
+    id rootNote=row[@"sub"];
+    NSString *scaleMode=@"min";
+    if([rootNote isKindOfClass:NSString.class]){
+     NSString *value=[[rootNote stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+     if([value hasSuffix:@" maj"]||[value hasSuffix:@" min"]){
+      scaleMode=[value substringFromIndex:value.length-3];
+      rootNote=[value substringToIndex:value.length-4];
+     }
+    }
+    int note=configNote(rootNote);
+    if(note< -1)return configError(error,@"SUB attendu : Do min, Do maj, une tonique seule ou --.");
+    p[@"sub"]=@(note);p[@"scaleMode"]=scaleMode;
+   }
+   if(row[@"rack"]){
+    if(![koalaRacks() containsObject:row[@"rack"]])return configError(error,@"Rack Koala invalide.");
+    p[@"rack"]=row[@"rack"];
+   }
+   if(row[@"floor"]){
+    if(!configNumber(row[@"floor"],0,4))return configError(error,@"FLOOR : octave entière de 0 à 4.");
+    p[@"floor"]=row[@"floor"];
+   }
    if(row[@"steps"]){if(!configNumber(row[@"steps"],16,32)||([row[@"steps"] intValue]!=16&&[row[@"steps"] intValue]!=32))return configError(error,@"Cycle attendu : 16 ou 32 steps.");p[@"steps"]=row[@"steps"];}
    if(row[@"queue"]){if(!configNumber(row[@"queue"],0,65536))return configError(error,@"QUEUE invalide.");p[@"queue"]=row[@"queue"];}
    if(row[@"pcMode"]){if(!configNumber(row[@"pcMode"],-1,2))return configError(error,@"Mode historique invalide.");p[@"pcMode"]=row[@"pcMode"];}
@@ -81,10 +103,14 @@ inline NSMutableDictionary *mergeSongPatches(NSDictionary *existing,NSDictionary
  }return songs;
 }
 inline NSData *configurationData(NSDictionary *songs,NSDictionary *set,NSError **error){
- NSMutableDictionary *root=[@{@"format":@"BEAT4_CONFIG",@"version":@1} mutableCopy];
+ NSMutableDictionary *root=[@{@"format":@"BEAT4_CONFIG",@"version":@2} mutableCopy];
  if(songs){NSMutableArray *rows=[NSMutableArray new];
   for(int pc=0;pc<64;++pc){NSDictionary *s=songs[[NSString stringWithFormat:@"%d",pc]];if(!s)continue;
    NSMutableDictionary *r=[@{@"song":@(pc+1),@"name":s[@"title"]?:@"UNKNOWN",@"bpm":s[@"bpm"]?:@0,@"sub":[NSString stringWithUTF8String:noteName(s[@"sub"]?[s[@"sub"] intValue]:-1)]} mutableCopy];
+   if(validSub(s[@"sub"]?[s[@"sub"] intValue]:-1))
+    r[@"sub"]=[NSString stringWithFormat:@"%@ %@",r[@"sub"],[s[@"scaleMode"] isEqual:@"maj"]?@"maj":@"min"];
+   r[@"rack"]=[koalaRacks() containsObject:s[@"rack"]?:NSNull.null]?s[@"rack"]:@"A1";
+   r[@"floor"]=configNumber(s[@"floor"],0,4)?s[@"floor"]:@0;
    for(NSString *k in @[@"steps",@"queue",@"pcMode",@"rampBars",@"rampEnabled",@"padColor",@"relayEnabled",@"relayBars",@"relayFadeBars"])if(s[k])r[k]=s[k];
    if(s[@"rampBars"]&&[s[@"rampBars"] intValue]<0)r[@"rampBars"]=NSNull.null;
    if(s[@"padColor"]&&[s[@"padColor"] length]==0)r[@"padColor"]=NSNull.null;

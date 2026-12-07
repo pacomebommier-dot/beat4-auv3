@@ -1,6 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
-#include "Beat4Songs.hpp"
+#include "Beat4Config.h"
 #include "Beat4Relay.hpp"
 namespace beat4 {
 inline double storedNumber(id value,double fallback=0){
@@ -43,6 +43,11 @@ inline NSMutableDictionary *loadSongStore(NSUserDefaults *defaults){
     @"queue":@(storedQueue((int)storedNumber(entry[@"queue"]))),
     @"pcMode":@(storedMode((int)storedNumber(entry[@"pcMode"],-1)))} mutableCopy];
   for(NSString *field in @[@"rampBars",@"rampEnabled"])if([entry[field] isKindOfClass:NSNumber.class])song[field]=entry[field];
+  song[@"scaleMode"]=[entry[@"scaleMode"] isEqual:@"maj"]?@"maj":@"min";
+  id rack=entry[@"rack"];
+  song[@"rack"]=[koalaRacks() containsObject:rack?:NSNull.null]?rack:@"A1";
+  double floor=storedNumber(entry[@"floor"]);
+  song[@"floor"]=(floor>=0&&floor<=4&&floor==std::floor(floor))?@(static_cast<int>(floor)):@0;
   if([entry[@"padColor"] isKindOfClass:NSString.class])song[@"padColor"]=entry[@"padColor"];
   auto relay=songRelaySettings(entry);song[@"relayEnabled"]=@(relay.enabled);song[@"relayBars"]=@(relay.bars);song[@"relayFadeBars"]=@(relay.fade);
   result[key]=song;

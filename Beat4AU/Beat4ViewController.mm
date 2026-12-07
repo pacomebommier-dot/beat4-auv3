@@ -123,8 +123,8 @@ static UIColor *circuitColor(NSInteger index){
 @property(nonatomic,strong)Beat4Canvas *canvas;
 @property(nonatomic,strong)CADisplayLink *clock;
 @property(nonatomic,copy)NSDictionary *frameSnapshot;
-@property(nonatomic,strong)UILabel *logo,*versionLabel,*host,*pgLabel,*subLabel,*levelLabel,*modeLabel,*pcModeLabel;
-@property(nonatomic,strong)UIButton *kickButton,*noteButton,*songButton,*bpmButton;
+@property(nonatomic,strong)UILabel *logo,*versionLabel,*host,*pgLabel,*subLabel,*rackLabel,*floorLabel,*levelLabel,*modeLabel,*pcModeLabel;
+@property(nonatomic,strong)UIButton *kickButton,*noteButton,*rackButton,*floorButton,*songButton,*bpmButton;
 @property(nonatomic,strong)UIButton *playButton,*queueButton,*saveButton,*incidentButton;
 @property(nonatomic,strong)UISegmentedControl *modeControl;
 @property(nonatomic,strong)UILabel *presetA,*presetB;
@@ -219,7 +219,20 @@ static UIColor *circuitColor(NSInteger index){
     _kickButton.accessibilityLabel=@"Kick on or off";
     _noteButton=[self makeButton:@"--" size:16];
     [self configureNoteMenu];
-    _noteButton.accessibilityLabel=@"Song sub note";
+    _noteButton.accessibilityLabel=@"Tonique SUB et gamme";
+    _rackLabel=[self makeLabel:@"RACK" size:12 color:RGB(123,136,122)];
+    _floorLabel=[self makeLabel:@"FLOOR" size:12 color:RGB(123,136,122)];
+    _rackButton=[self makeButton:@"A1" size:12];
+    _floorButton=[self makeButton:@"0" size:12];
+    _rackButton.accessibilityLabel=@"Rack Koala";
+    _floorButton.accessibilityLabel=@"Octave FLOOR";
+    [self configureKoalaMenu:_rackButton key:@"rack" values:@[@"A1",@"A2",@"B1",@"B2",@"C1",@"C2",@"D1",@"D2"]];
+    [self configureKoalaMenu:_floorButton key:@"floor" values:@[@0,@1,@2,@3,@4]];
+    for(UIButton *button in @[_noteButton,_rackButton,_floorButton]){
+        button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
+        button.backgroundColor=RGB(190,234,178);
+        [button setTitleColor:RGB(19,27,18) forState:UIControlStateNormal];
+    }
     _levelSlider=[UISlider new];_levelSlider.minimumValue=0;_levelSlider.maximumValue=1;
     _levelSlider.minimumTrackTintColor=RGB(183,218,169);
     _levelSlider.maximumTrackTintColor=RGB(45,55,44);
@@ -302,8 +315,6 @@ static UIColor *circuitColor(NSInteger index){
     _pgLabel.frame=frame(l.status);_pgLabel.font=Mono(l.transportsInHeader?12*l.scale:14*l.scale);
     self.canvas.lightBounds=frame(l.bars);[self.canvas setNeedsDisplay];
     _kickButton.frame=frame(l.kick);_kickButton.titleLabel.font=Mono(l.kickSize);
-    _subLabel.frame=frame(l.subLabel);_subLabel.font=Mono(l.subSize);
-    _noteButton.frame=frame(l.subValue);_noteButton.titleLabel.font=Mono(l.noteSize);
     _levelLabel.frame=frame(l.levelLabel);_levelLabel.font=Mono(l.levelSize);
     CGRect kickSlider=frame(l.levelSlider);
     const CGFloat menuWidth=MIN(36.,CGRectGetWidth(kickSlider)*.24);
@@ -318,9 +329,7 @@ static UIColor *circuitColor(NSInteger index){
         f.origin.y=center+font.capHeight/2-(font.ascender+font.descender)/2-f.size.height/2;
         return f;
     };
-    _subLabel.frame=alignText(_subLabel.frame,_subLabel.font,rowCenter);
     _kickButton.frame=alignText(_kickButton.frame,_kickButton.titleLabel.font,rowCenter);
-    _noteButton.frame=alignText(_noteButton.frame,_noteButton.titleLabel.font,rowCenter);
     _levelLabel.frame=alignText(_levelLabel.frame,_levelLabel.font,CGRectGetMidY(_levelSlider.frame));
     _bpmButton.frame=frame(l.bpm);_bpmButton.titleLabel.font=Mono(l.bpmSize,UIFontWeightMedium);
     _songButton.frame=frame(l.song);_songButton.titleLabel.font=Mono(l.songSize,UIFontWeightMedium);
@@ -334,6 +343,13 @@ static UIColor *circuitColor(NSInteger index){
     self.canvas.beatSquareBounds=CGRectMake(l.bpm.x,l.bpm.y-liveHeight-square-3,4*square+12,square);
     const auto controls=beat4::relayControlsFor(self.view.bounds.size.width,self.view.bounds.size.height);
     const CGFloat size=controls.font;
+    _subLabel.frame=frame(controls.sub);_rackLabel.frame=frame(controls.rack);_floorLabel.frame=frame(controls.floor);
+    _noteButton.frame=frame(controls.subValue);_rackButton.frame=frame(controls.rackValue);_floorButton.frame=frame(controls.floorValue);
+    for(UILabel *label in @[_subLabel,_rackLabel,_floorLabel])label.font=Mono(size);
+    for(UIButton *button in @[_noteButton,_rackButton,_floorButton]){
+        button.titleLabel.font=Mono(size);button.layer.cornerRadius=.75*size;
+        button.titleLabel.adjustsFontSizeToFitWidth=YES;
+    }
     _modeLabel.frame=frame(controls.queue);_modeLabel.font=Mono(size);
     // UIKit lays out its selection image at its native 32pt height.
     // Scale the whole control uniformly, rather than compressing its bounds.
@@ -357,15 +373,34 @@ static UIColor *circuitColor(NSInteger index){
     [_modeControl setNeedsLayout];[_modeControl layoutIfNeeded];
     [self refreshPage];
 }
+- (void)configureKoalaMenu:(UIButton*)button key:(NSString*)key values:(NSArray*)values {
+    NSMutableArray<UIAction*> *actions=[NSMutableArray new];
+    __weak Beat4ViewController *weakSelf=self;
+    for(id value in values){
+        [actions addObject:[UIAction actionWithTitle:[value description] image:nil identifier:nil handler:^(__kindof UIAction *action){
+            (void)action;
+            [weakSelf.unit saveKoalaValue:value key:key program:[weakSelf songNameProgram]];
+            [weakSelf refreshSong];
+        }]];
+    }
+    button.menu=[UIMenu menuWithChildren:actions];
+    button.showsMenuAsPrimaryAction=YES;
+}
 - (void)configureNoteMenu {
     NSMutableArray<UIMenuElement*> *actions=[NSMutableArray new];
     for(int i=0;i<12;++i){
-        NSString *label=[NSString stringWithUTF8String:beat4::noteName(i)];
-        __weak Beat4ViewController *weakSelf = self;
-        [actions addObject:[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__kindof UIAction* act){
-            (void)act;
-            [weakSelf.unit saveSongSubNote:i program:[weakSelf songNameProgram]];[weakSelf refreshSong];
-        }]];
+        NSString *root=@[@"Do",@"Do♯",@"Ré",@"Mi♭",@"Mi",@"Fa",@"Fa♯",@"Sol",@"La♭",@"La",@"Si♭",@"Si"][i];
+        for(NSString *mode in @[@"maj",@"min"]){
+            NSString *label=[NSString stringWithFormat:@"%@ %@",root,mode];
+            __weak Beat4ViewController *weakSelf=self;
+            [actions addObject:[UIAction actionWithTitle:label image:nil identifier:nil handler:^(__kindof UIAction *act){
+                (void)act;
+                NSInteger program=[weakSelf songNameProgram];
+                [weakSelf.unit saveSongSubNote:i program:program];
+                [weakSelf.unit saveKoalaValue:mode key:@"scaleMode" program:program];
+                [weakSelf refreshSong];
+            }]];
+        }
     }
     _noteButton.menu=[UIMenu menuWithChildren:actions];
     _noteButton.showsMenuAsPrimaryAction=YES;
@@ -518,7 +553,7 @@ static UIColor *circuitColor(NSInteger index){
     [self refreshRamp:displayed song:song];[self refreshRelay:displayed song:song];
     _pgLabel.text=[NSString stringWithFormat:@"%@%@",active,pending];
     BOOL configured=displayed>=0;
-    _noteButton.enabled=configured;_bpmButton.enabled=configured;
+    _noteButton.enabled=_rackButton.enabled=_floorButton.enabled=configured;_bpmButton.enabled=configured;
     const NSInteger nameProgram=[self songNameProgram];
     _songButton.enabled=nameProgram>=0;
     NSString *name=self.setEditing&&nameProgram<0?@"Vide":
@@ -529,7 +564,11 @@ static UIColor *circuitColor(NSInteger index){
     const double displayedBPM=self.bpmDragging&&self.bpmDragProgram==displayed?self.bpmDragTarget:bpm;
     [self refreshBPMColorForTarget:displayedBPM host:[state[@"bpm"] doubleValue]];
     int note=[song[@"sub"] intValue];
-    [_noteButton setTitle:[NSString stringWithUTF8String:beat4::noteName(note)] forState:UIControlStateNormal];
+    NSString *root=beat4::validSub(note)?@[@"Do",@"Do♯",@"Ré",@"Mi♭",@"Mi",@"Fa",@"Fa♯",@"Sol",@"La♭",@"La",@"Si♭",@"Si"][note]:@"—";
+    NSString *mode=[song[@"scaleMode"] isEqual:@"maj"]?@"maj":@"min";
+    [_noteButton setTitle:[NSString stringWithFormat:@"%@ %@",root,mode] forState:UIControlStateNormal];
+    [_rackButton setTitle:song[@"rack"]?:@"A1" forState:UIControlStateNormal];
+    [_floorButton setTitle:[NSString stringWithFormat:@"%d",[song[@"floor"] intValue]] forState:UIControlStateNormal];
     BOOL enabled=[[self.unit transportSnapshot][@"kickEnabled"] boolValue];
     [_kickButton setTitleColor:enabled?RGB(177,225,164):RGB(110,120,111) forState:UIControlStateNormal];
 }

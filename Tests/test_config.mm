@@ -13,6 +13,21 @@ int main(){@autoreleasepool{
  NSError *e=nil;auto bytes=beat4::configurationData(merged,nil,&e);assert(bytes&&!e);
  auto back=beat4::parseConfigurationData(bytes,&e);assert(back&&!e);
  assert([back[@"songs"][@"0"][@"title"] isEqual:@"TEST"]);
+ assert([back[@"songs"][@"0"][@"scaleMode"] isEqual:@"min"]);
+ assert([back[@"songs"][@"0"][@"rack"] isEqual:@"A1"]);
+ assert([back[@"songs"][@"0"][@"floor"] intValue]==0);
+ auto koala=parse(@{@"format":@"BEAT4_CONFIG",@"version":@2,@"songs":@[@{@"song":@1,@"sub":@"Ré maj",@"rack":@"D2",@"floor":@3}]});
+ e=nil;
+ auto koalaData=beat4::configurationData(koala[@"songs"],nil,&e);assert(koalaData&&!e);
+ auto restored=beat4::parseConfigurationData(koalaData,&e)[@"songs"][@"0"];assert(restored&&!e);
+ assert([restored[@"sub"] intValue]==2&&[restored[@"scaleMode"] isEqual:@"maj"]);
+ assert([restored[@"rack"] isEqual:@"D2"]&&[restored[@"floor"] intValue]==3);
+ for(id invalidFloor in @[@(-1),@5,@1.5,@YES]){
+  e=nil;
+  auto invalid=@{@"format":@"BEAT4_CONFIG",@"version":@2,@"songs":@[@{@"song":@1,@"floor":invalidFloor}]};
+  assert(!beat4::parseConfigurationData(json(invalid),&e)&&e);
+ }
+
  auto set=parse(@{@"format":@"BEAT4_CONFIG",@"version":@1,@"set":@{@"slots":@[[NSNull null],@64,@1,[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null]],@"on":@YES}});
  assert([set[@"set"][@"cursor"] intValue]==1&&[set[@"set"][@"slots"][1] intValue]==63);
  // Existing app-edited names have no 160-character limit.
