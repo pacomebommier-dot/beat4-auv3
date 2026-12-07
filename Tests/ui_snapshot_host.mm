@@ -71,6 +71,26 @@
   assert([validatedPads[49-33].currentTitle isEqualToString:@"SPEED"]);
   assert([validatedPads[50-33].currentTitle isEqualToString:@"MAUDIT"]);
   assert([validatedPads[57-33].currentTitle isEqualToString:@"SPEED"]);
+  [vc.view layoutIfNeeded];
+  UIButton *subButton=[vc valueForKey:@"noteButton"];
+  UIButton *rackButton=[vc valueForKey:@"rackButton"];
+  UIButton *floorButton=[vc valueForKey:@"floorButton"];
+  assert(subButton.menu.children.count==24 && rackButton.menu.children.count==8 && floorButton.menu.children.count==5);
+  assert(CGRectGetMidY(subButton.frame)==CGRectGetMidY(rackButton.frame));
+  assert(CGRectGetMidY(rackButton.frame)==CGRectGetMidY(floorButton.frame));
+  assert(CGRectGetMaxX(rackButton.frame)<CGRectGetMinX(floorButton.frame));
+  assert(CGRectGetMaxX(floorButton.frame)<=CGRectGetWidth(vc.view.bounds));
+  NSDictionary *initialState=unit.fullStateForDocument;
+  NSMutableDictionary *floorSession=[initialState mutableCopy];
+  floorSession[@"BEAT4FloorSessionID"]=@"snapshot-floor-session";
+  unit.fullStateForDocument=floorSession;
+  tick();
+  [unit saveKoalaValue:@3 key:@"floor" program:0];
+  assert([[unit songForProgram:0][@"floor"] intValue]==3);
+  unit.fullStateForDocument=floorSession;
+  tick();
+  assert([[unit songForProgram:0][@"floor"] intValue]==3);
+
   NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
   emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
   unit.fullStateForDocument=emptyState;
