@@ -48,7 +48,7 @@ int main(){@autoreleasepool{
  e=nil;assert(!beat4::parseConfigurationData(json(@{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@1,@"relayFadeBars":@25}]}),&e)&&e);
  NSArray *bad=@[
   @{@"songs":@[]},
-  @{@"format":@"BEAT4_CONFIG",@"version":@2,@"songs":@[]},
+  @{@"format":@"BEAT4_CONFIG",@"version":@3,@"songs":@[]},
   @{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@0,@"bpm":@120}]},
   @{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@1,@"bpm":@120},@{@"song":@1,@"sub":@"C"}]},
   @{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@1,@"bpm":@241}]},

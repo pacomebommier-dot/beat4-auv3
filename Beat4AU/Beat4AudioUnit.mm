@@ -1046,6 +1046,7 @@ Snapshot load(const State& s) noexcept {
             [NSUserDefaults.standardUserDefaults setObject:set forKey:@"beat4.set.v1"];
         }
         if(configuration[@"songs"]){
+            [self persistFloorChanges];
             for(auto &draft:_state->draftRamps)draft.store(0);
             _songCache=beat4::mergeSongPatches(replace?@{}:_songCache,configuration[@"songs"]);
             for(int pc=0;pc<64;++pc){
