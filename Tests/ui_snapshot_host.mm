@@ -464,12 +464,13 @@
   assert(messages.count==setBefore);
   event.MIDI.data[0]=0x8E;event.MIDI.data[2]=0;tick();input=nullptr;tick();
   assert([messages[messages.count-2][@"bytes"] isEqual:playPress]);
-  // Autosave restores assignments, positions the cursor at the first filled slot and never restores transport.
+  // Autosave restores the saved SET position and enable flag, without restoring transport.
   [unit performSelector:@selector(persistSetSnapshot)];
   Beat4AudioUnit *restored=[[Beat4AudioUnit alloc]initWithComponentDescription:desc options:0 error:&error];
   assert([restored.setSnapshot[@"slots"] isEqual:unit.setSnapshot[@"slots"]]);
-  assert([restored.setSnapshot[@"cursor"] intValue]==0);
-  assert(![restored.setSnapshot[@"on"] boolValue]);
+  assert([restored.setSnapshot[@"cursor"] isEqual:unit.setSnapshot[@"cursor"]]);
+  assert([restored.setSnapshot[@"on"] isEqual:unit.setSnapshot[@"on"]]);
+  assert([restored.setSnapshot[@"restart"] isEqual:unit.setSnapshot[@"restart"]]);
   assert([restored.transportSnapshot[@"selectedPC"] intValue]==-1 && ![restored.transportSnapshot[@"moving"] boolValue]);
 
   // Portable bank + SET: same API as the native JSON picker and AU state.
@@ -494,7 +495,7 @@
   assert([bankRestored importConfigurationData:extra error:&error]);
   bankRestored.fullStateForDocument=portable;
   assert(![[bankRestored songForProgram:60][@"title"] isEqual:@"ONLY_LOCAL"]);
-  assert(![bankRestored.setSnapshot[@"on"] boolValue]);
+  assert([bankRestored.setSnapshot[@"on"] boolValue]);
   assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&[bankRestored.setSnapshot[@"slots"][2] intValue]==63);
   // Partial import keeps fields and songs absent from the file.
   NSData *partial=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[{\"song\":1,\"name\":\"RENAMED\"}]}" dataUsingEncoding:NSUTF8StringEncoding];
@@ -518,7 +519,7 @@
   bankStatus=bankRender(&bankFlags,&bankStamp,128,0,&bankBuffers,nullptr,nil);assert(bankStatus==noErr);
   assert(messages.count>midiBefore&&bankRestored.currentProgram==0&&[bankRestored.transportSnapshot[@"selectedPC"] intValue]==-1);
   assert([messages[midiBefore][@"bytes"] isEqual:(@[@207,@0])]);
-  assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&![bankRestored.setSnapshot[@"on"] boolValue]);
+  assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&[bankRestored.setSnapshot[@"on"] boolValue]);
   [bankRestored deallocateRenderResources];
   // Name-only and note-only configuration also mark PC pads; musical colors win.
   NSData *colorData=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[{\"song\":30,\"name\":\"NAMED\"},{\"song\":31,\"sub\":\"C\"}]}" dataUsingEncoding:NSUTF8StringEncoding];
