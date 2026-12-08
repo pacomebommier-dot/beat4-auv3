@@ -85,13 +85,13 @@ struct State {
     std::atomic<bool> loadAcid{true};
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
-    int koalaSent=-1,koalaProgram=-2;
+    int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
     double koalaSentAt=-1;
     void loadKoala(int pc,NSDictionary *song) {
         const int note=song[@"sub"]?[song[@"sub"] intValue]:-1;
         const NSUInteger rack=[beat4::koalaRacks() indexOfObject:song[@"rack"]?:NSNull.null];
         const int octave=std::clamp([song[@"floor"] intValue],0,4);
-        const int generation=((koalaSettings[pc].load()>>11)+1)&7;
+        const int generation=((koalaSettings[pc].load()>>11)+1)&127;
         koalaSettings[pc].store((generation<<11)|(octave<<8)
             |((rack==NSNotFound?0:static_cast<int>(rack))<<5)
             |([song[@"scaleMode"] isEqual:@"maj"]?16:0)
@@ -603,7 +603,7 @@ Snapshot load(const State& s) noexcept {
                 if(pc<64 && pc==s->engine.active && reply<64){
                     int settings=s->koalaSettings[pc].load();
                     const int octave=reply&7;
-                    if((settings&15)<12 && (reply>>3)==(settings>>11)
+                    if((settings&15)<12 && (reply>>3)==((settings>>11)&7)
                        && octave<((settings>>8)&7)){
                         const int updated=(settings&~(7<<8))|(octave<<8);
                         if(s->koalaSettings[pc].compare_exchange_strong(settings,updated))
@@ -887,19 +887,24 @@ Snapshot load(const State& s) noexcept {
         if(midiOut){
             const int pc=s->engine.active;
             const int word=pc>=0&&pc<64?s->koalaSettings[pc].load():12;
+            const int steps=pc>=0&&pc<64?s->cycleSteps[pc].load():16;
             // Deliver the PC before its settings. Repeat settings for a reloaded Mozaic.
             if((pc<0||pc==s->presetActiveSent)
-               && (word!=s->koalaSent||pc!=s->koalaProgram||s->gestureClock-s->koalaSentAt>=1)){
+               && (word!=s->koalaSent||pc!=s->koalaProgram||steps!=s->koalaStepsSent||s->gestureClock-s->koalaSentAt>=1)){
                 // Each fragment is self-identifying: PC (6), edit generation (3), value (5).
-                const int address=(pc<0||pc>=64?63:pc)|((word>>11)<<6);
+                const int address=(pc<0||pc>=64?63:pc)|(((word>>11)&7)<<6);
                 const auto sendSetting=[&](uint8_t status,int value){
                     const int packet=address|(value<<9);
                     const uint8_t bytes[3]={status,static_cast<uint8_t>(packet&127),static_cast<uint8_t>(packet>>7)};
                     return midiOut(sampleTime,4,3,bytes)==noErr;
                 };
+                // Commit the complete update with the full revision and active cycle.
+                const uint8_t commit[3]={0xE7, static_cast<uint8_t>((pc<0||pc>=64?63:pc)|(steps==32?64:0)),
+                                        static_cast<uint8_t>(word>>11)};
                 if(sendSetting(0xE3,word&31) && sendSetting(0xE5,(word>>5)&7)
-                   && sendSetting(0xE6,(word>>8)&7)){
-                    s->koalaSent=word;s->koalaProgram=pc;s->koalaSentAt=s->gestureClock;
+                   && sendSetting(0xE6,(word>>8)&7)
+                   && midiOut(sampleTime,4,3,commit)==noErr){
+                    s->koalaSent=word;s->koalaProgram=pc;s->koalaStepsSent=steps;s->koalaSentAt=s->gestureClock;
                 }
             }
         }
