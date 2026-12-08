@@ -890,8 +890,15 @@ Snapshot load(const State& s) noexcept {
             // Deliver the PC before its settings. Repeat settings for a reloaded Mozaic.
             if((pc<0||pc==s->presetActiveSent)
                && (word!=s->koalaSent||pc!=s->koalaProgram||s->gestureClock-s->koalaSentAt>=1)){
-                const uint8_t bytes[3]={0xE3,static_cast<uint8_t>(word&127),static_cast<uint8_t>(word>>7)};
-                if(midiOut(sampleTime,4,3,bytes)==noErr){
+                // Each fragment is self-identifying: PC (6), edit generation (3), value (5).
+                const int address=(pc<0||pc>=64?63:pc)|((word>>11)<<6);
+                const auto sendSetting=[&](uint8_t status,int value){
+                    const int packet=address|(value<<9);
+                    const uint8_t bytes[3]={status,static_cast<uint8_t>(packet&127),static_cast<uint8_t>(packet>>7)};
+                    return midiOut(sampleTime,4,3,bytes)==noErr;
+                };
+                if(sendSetting(0xE3,word&31) && sendSetting(0xE5,(word>>5)&7)
+                   && sendSetting(0xE6,(word>>8)&7)){
                     s->koalaSent=word;s->koalaProgram=pc;s->koalaSentAt=s->gestureClock;
                 }
             }

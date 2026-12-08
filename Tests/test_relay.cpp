@@ -29,6 +29,11 @@ int main(){
  for(int width=320;width<=1600;++width)for(double height:{375.,600.,768.,1024.}){
   const auto layout=relayLayoutFor(width,height);const auto row=relayControlsFor(width,height);
   assert(layout.song.w>0&&layout.song.x+layout.song.w<layout.setToggle.x);
+  for(const Rect item:{layout.bpm,layout.song,layout.toggle,layout.setToggle,layout.setEditor})
+      assert(item.y+item.h<row.queue.y);
+  assert(row.subValue.y==row.rackValue.y&&row.rackValue.y==row.floorValue.y);
+  assert(row.floorValue.x+row.floorValue.w<=width-width*.045+.1);
+
   assert(row.fade.x+row.fade.w<=width-width*.045+.1&&row.fade.y+row.fade.h<=height);
   assert(row.save.x+row.save.w<row.presetA.x&&row.presetA.x+row.presetA.w<row.presetB.x);
   assert(row.presetB.x+row.presetB.w<=width-width*.045+.1);

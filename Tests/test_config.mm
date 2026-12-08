@@ -46,6 +46,10 @@ int main(){@autoreleasepool{
  assert([relayBack[@"songs"][@"0"][@"relayFadeBars"] intValue]==24&&[relayBack[@"songs"][@"0"][@"relayEnabled"] boolValue]);
  for(id invalid in @[@0,@16,@1.5,@YES]){e=nil;assert(!beat4::parseConfigurationData(json(@{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@1,@"relayBars":invalid}]}),&e)&&e);}
  e=nil;assert(!beat4::parseConfigurationData(json(@{@"format":@"BEAT4_CONFIG",@"version":@1,@"songs":@[@{@"song":@1,@"relayFadeBars":@25}]}),&e)&&e);
+ auto relayClear=parse(@{@"format":@"BEAT4_CONFIG",@"version":@2,@"songs":@[@{@"song":@1,@"relayBars":NSNull.null,@"relayFadeBars":NSNull.null}]});
+ auto relayDefaults=beat4::mergeSongPatches(withRelay,relayClear[@"songs"]);
+ assert([relayDefaults[@"0"][@"relayBars"] intValue]==1&&[relayDefaults[@"0"][@"relayFadeBars"] intValue]==1);
+ assert([relayDefaults[@"0"][@"relayEnabled"] boolValue]);
  NSArray *bad=@[
   @{@"songs":@[]},
   @{@"format":@"BEAT4_CONFIG",@"version":@3,@"songs":@[]},

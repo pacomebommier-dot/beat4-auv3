@@ -74,8 +74,8 @@ inline NSDictionary *parseConfigurationData(NSData *data,NSError **error){
    if(row[@"rampBars"]){if(row[@"rampBars"]!=NSNull.null&&!configNumber(row[@"rampBars"],0,20))return configError(error,@"Durée RAMPE invalide.");p[@"rampBars"]=row[@"rampBars"]==NSNull.null?@(-1):row[@"rampBars"];}
    if(row[@"rampEnabled"]){if(!configBool(row[@"rampEnabled"]))return configError(error,@"État RAMPE invalide.");p[@"rampEnabled"]=row[@"rampEnabled"];}
    if(row[@"relayEnabled"]){if(!configBool(row[@"relayEnabled"]))return configError(error,@"État RELAY invalide.");p[@"relayEnabled"]=row[@"relayEnabled"];}
-   if(row[@"relayBars"]){if(!configNumber(row[@"relayBars"],1,15))return configError(error,@"RELAY : 1 à 15 BAR entières.");p[@"relayBars"]=row[@"relayBars"];}
-   if(row[@"relayFadeBars"]){if(!configNumber(row[@"relayFadeBars"],1,24))return configError(error,@"FONDU : 1 à 24 BAR entières.");p[@"relayFadeBars"]=row[@"relayFadeBars"];}
+   if(row[@"relayBars"]){if(row[@"relayBars"]!=NSNull.null&&!configNumber(row[@"relayBars"],1,15))return configError(error,@"RELAY : 1 à 15 BAR entières.");p[@"relayBars"]=row[@"relayBars"]==NSNull.null?@1:row[@"relayBars"];}
+   if(row[@"relayFadeBars"]){if(row[@"relayFadeBars"]!=NSNull.null&&!configNumber(row[@"relayFadeBars"],1,24))return configError(error,@"FONDU : 1 à 24 BAR entières.");p[@"relayFadeBars"]=row[@"relayFadeBars"]==NSNull.null?@1:row[@"relayFadeBars"];}
    if(row[@"padColor"]){if(row[@"padColor"]!=NSNull.null&&![rampPaletteNames() containsObject:row[@"padColor"]])return configError(error,@"Couleur PCh invalide.");p[@"padColor"]=row[@"padColor"]==NSNull.null?@"":row[@"padColor"];}
    patches[key]=p;
   }
