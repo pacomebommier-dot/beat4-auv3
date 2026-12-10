@@ -1,0 +1,33 @@
+name: GOLDEN key configuration diagnostic
+on:
+  push:
+    branches:
+      - diagnostic/golden-key-check
+permissions:
+  contents: read
+jobs:
+  golden-key-diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify configured public key and test signature only
+        env:
+          PUBLIC_KEY: ${{ vars.GOLDEN_PUBLIC_KEY_B64 }}
+          TEST_SIGNATURE: ${{ vars.GOLDEN_TEST_SIGNATURE_B64 }}
+          REFERENCE_SHA: ${{ vars.GOLDEN_REFERENCE_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$PUBLIC_KEY"
+          test -n "$TEST_SIGNATURE"
+          test "$REFERENCE_SHA" = "aeca7064e312dfd5a377a3e395dc91c1af8b63b0fbd1446524c89ef558b3054c"
+          umask 077
+          printf '%s' "$PUBLIC_KEY" | base64 --decode > "$RUNNER_TEMP/golden-test-public.pem"
+          printf '%s' "$TEST_SIGNATURE" | base64 --decode > "$RUNNER_TEMP/golden-test.sig"
+          printf '%s' 'BEAT4 GOLDEN TEST' > "$RUNNER_TEMP/golden-test.txt"
+          openssl dgst -sha256 -verify "$RUNNER_TEMP/golden-test-public.pem" -signature "$RUNNER_TEMP/golden-test.sig" "$RUNNER_TEMP/golden-test.txt"
+          printf '%s' 'BEAT4 GOLDEN TEST MODIFIED' > "$RUNNER_TEMP/golden-test.txt"
+          if openssl dgst -sha256 -verify "$RUNNER_TEMP/golden-test-public.pem" -signature "$RUNNER_TEMP/golden-test.sig" "$RUNNER_TEMP/golden-test.txt" >/dev/null 2>&1; then
+            echo "FAIL: modified message accepted"
+            exit 1
+          fi
+          echo "PASS: configured key verifies exact diagnostic message; altered message rejected."
+          echo "Diagnostic only; no release authorization generated."
