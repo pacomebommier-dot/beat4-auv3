@@ -11,14 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - run: python3 Tests/test_golden_authorization.py
+      - run: python3 Tests/test_golden_dossier.py
   golden-delivery:
     needs: golden-tool-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 91b81f4752772b40aa9b2921afde66b72b38e059
+          path: trusted-verifier
           persist-credentials: false
       - name: Require independent signed release authorization
         env:
@@ -27,4 +31,4 @@ jobs:
           GOLDEN_PUBLIC_KEY_B64: ${{ vars.GOLDEN_PUBLIC_KEY_B64 }}
           GOLDEN_REFERENCE_SHA256: ${{ vars.GOLDEN_REFERENCE_SHA256 }}
           CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 Tools/golden_authorization.py --commit "$CANDIDATE_COMMIT" --phase ready
+        run: python3 trusted-verifier/Tools/golden_authorization.py --commit "$CANDIDATE_COMMIT" --phase ready
