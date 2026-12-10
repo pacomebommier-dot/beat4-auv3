@@ -1,0 +1,30 @@
+name: GOLDEN governance
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  golden-tool-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 Tests/test_golden_authorization.py
+  golden-delivery:
+    needs: golden-tool-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require independent signed release authorization
+        env:
+          GOLDEN_RECEIPT_B64: ${{ vars.GOLDEN_RECEIPT_B64 }}
+          GOLDEN_SIGNATURE_B64: ${{ vars.GOLDEN_SIGNATURE_B64 }}
+          GOLDEN_PUBLIC_KEY_B64: ${{ vars.GOLDEN_PUBLIC_KEY_B64 }}
+          GOLDEN_REFERENCE_SHA256: ${{ vars.GOLDEN_REFERENCE_SHA256 }}
+          CANDIDATE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 Tools/golden_authorization.py --commit "$CANDIDATE_COMMIT" --phase ready
