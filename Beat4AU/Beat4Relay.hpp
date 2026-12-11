@@ -56,6 +56,10 @@ struct RelayDelivery {
  RelayPacket held{};bool occupied=false,haveBeat=false;int attempts=0;double age=0,lastBeat=0;
  uint64_t canceled=0,dropped=0;
  bool pending() const noexcept {return occupied;}
+ void invalidate() noexcept {
+  if(occupied)++canceled;
+  occupied=false;haveBeat=false;attempts=0;age=0;
+ }
  void offer(const RelayPacket& p) noexcept {
   const bool superseded=occupied;held=p;occupied=true;attempts=0;age=0;
   if(superseded){held.kind=3;held.settings.enabled=false;held.phaseKnown=false;++canceled;}
@@ -76,7 +80,11 @@ struct RelayDelivery {
 };
 struct RelayClock {
  int active=-1;double origin=0,lastBeat=0;bool phaseKnown=false,wasMoving=false,haveBeat=false;uint32_t serial=0;
- void start(int pc,double at,bool known) noexcept {active=pc;origin=at;phaseKnown=known;}
+ uint32_t activationSerial=0;bool activationValid=false;
+ void start(int pc,double at,bool known) noexcept {active=pc;origin=at;phaseKnown=known;activationValid=false;}
+ bool ownsTransition(const RelayPacket& p) const noexcept {
+  return activationValid&&(p.kind==2||p.kind==3)&&p.serial==activationSerial&&p.program==active&&p.effectiveBeat==origin;
+ }
  void observe(const HostPosition& h) noexcept {
   if(!h.valid||!h.moving){phaseKnown=false;wasMoving=false;haveBeat=false;return;}
   if(!wasMoving||(haveBeat&&h.beat<lastBeat-1e-7)){origin=h.barStart;phaseKnown=active>=0;}
@@ -89,7 +97,7 @@ struct RelayClock {
  }
  RelayPacket transition(int next,double boundary,RelaySettings outgoing,const HostPosition& h) noexcept {
   auto p=snapshot(outgoing,h);p.kind=2;p.previous=active;p.program=next;p.effectiveBeat=boundary;
-  start(next,boundary,h.valid&&h.moving);return p;
+  start(next,boundary,h.valid&&h.moving);activationSerial=p.serial;activationValid=true;return p;
  }
 };
 }

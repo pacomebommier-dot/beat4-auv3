@@ -398,6 +398,10 @@ Snapshot load(const State& s) noexcept {
     _state->presetQueuedSent=-2;
     _state->presetStateSentAt=-1;
     _state->presetTimeline.reset();
+    _state->relayDelivery.invalidate();
+    _state->relayClock.start(active,0,false);
+    _state->relayClock.wasMoving=false;_state->relayClock.haveBeat=false;
+    _state->relayLastSettings=~uint32_t(0);
     _state->koalaSent=-1;_state->koalaProgram=-2;_state->koalaSentAt=-1;
     _state->presetProgressSent=-2;
     _state->presetProgressSentAt=-1;
@@ -500,6 +504,8 @@ Snapshot load(const State& s) noexcept {
             s->incidentAlerts.write(beat4::MidiFailure,program,origin,s->gestureClock);
         };
         auto sendRelay=[&](const beat4::RelayPacket& packet){
+            // A stale event may never update either receiver or preset timeline.
+            if(packet.kind>=2&&!s->relayClock.ownsTransition(packet))return true;
             if(!midiOut){s->relayStatus.store(kAudioUnitErr_CannotDoInCurrentContext);s->relayFailures.fetch_add(1);return false;}const auto message=beat4::relayMessage(packet);
             const auto status=midiOut(sampleTime,2,message.length,message.bytes.data());
             s->relayStatus.store(status);if(status==noErr){s->relaySent.fetch_add(1);if(packet.kind==2)s->relayTransitions.fetch_add(1);}
@@ -529,7 +535,9 @@ Snapshot load(const State& s) noexcept {
                     const auto settings=beat4::unpackRelaySettings(s->relaySettings[outgoing].load());
                     s->relayDelivery.offer(s->relayClock.transition(a.activated,a.activationBeat,settings,position));
                 }else {
+                    s->relayDelivery.invalidate();
                     s->relayClock.start(a.activated,a.activationBeat,position.valid&&position.moving);
+                    s->relayLastSettings=~uint32_t(0);
                     s->presetTimeline.activate(a.activated,a.activationBeat,a.activationBeat);
                 }
             }
