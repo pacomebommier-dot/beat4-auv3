@@ -7,19 +7,19 @@
 
 namespace beat4 {
 // B4P v1: atomic state + progress on the existing private MIDI cable.
-// F0 7D B4 P 01, seq[4], curve[4], relay[4], flags, active, queue, progress[2], F7.
+// F0 7D B4 P 01, seq[4], curve[4], activation[4], relay[4], flags, active, queue, progress[2], F7.
 // All IDs modulo 2^28, LSB-first 7-bit groups. 127=absent PC, 16383=idle.
 struct PresetFrame {
-    std::uint32_t sequence=0, curve=0, relay=0;
-    bool relayExpected=false;
+    std::uint32_t sequence=0, curve=0, activation=0, relay=0;
+    bool relayExpected=false, moving=false, valid=false;
     int active=-1, queued=-1, progress=-1;
 };
-inline std::array<std::uint8_t,24> presetFrameMessage(PresetFrame f) noexcept {
-    std::array<std::uint8_t,24> bytes{0xf0,0x7d,'B','4','P',1};
+inline std::array<std::uint8_t,28> presetFrameMessage(PresetFrame f) noexcept {
+    std::array<std::uint8_t,28> bytes{0xf0,0x7d,'B','4','P',1};
     int i=6;
-    for(auto id:{f.sequence,f.curve,f.relay})
+    for(auto id:{f.sequence,f.curve,f.activation,f.relay})
         for(int shift=0;shift<28;shift+=7)bytes[i++]=static_cast<std::uint8_t>((id>>shift)&127);
-    bytes[i++]=f.relayExpected?1:0;
+    bytes[i++]=(f.relayExpected?1:0)|(f.moving?2:0)|(f.valid?4:0);
     bytes[i++]=f.active>=0&&f.active<64?f.active:127;
     bytes[i++]=f.queued>=0&&f.queued<64?f.queued:127;
     const auto progress=f.progress>=0&&f.progress<=16382?f.progress:16383;

@@ -143,8 +143,8 @@ struct State {
     int presetActiveSent=-2, presetQueuedSent=-2;
     double presetStateSentAt=-1;
     beat4::PresetTimeline presetTimeline;
-    std::array<std::uint8_t,24> presetFrameSent{};
-    uint32_t presetFrameSequence=0;
+    std::array<std::uint8_t,28> presetFrameSent{};
+    uint32_t presetFrameSequence=0, presetActivation=0;
     double presetFrameSentAt=-1;
     bool presetRelayExpected=false;
     int presetProgressSent=-2;
@@ -541,6 +541,7 @@ Snapshot load(const State& s) noexcept {
             }
             if(a.activated>=0&&a.newCycle){
                 s->presetRelayExpected=false;
+                s->presetActivation=(s->presetActivation+1)&0x0fffffffu;
                 const int outgoing=s->relayClock.active;
                 if(outgoing>=0&&position.valid&&position.moving){
                     const auto settings=beat4::unpackRelaySettings(s->relaySettings[outgoing].load());
@@ -783,11 +784,13 @@ Snapshot load(const State& s) noexcept {
         const bool expectsRelay=s->presetRelayExpected&&presetQueued<0&&
             position.valid&&moving&&s->presetTimeline.matchesActive(presetActive)&&
             s->relayClock.activationValid&&s->relayClock.active==presetActive;
-        const beat4::PresetFrame frame{0,s->presetTimeline.identity(),
-            expectsRelay?s->relayClock.activationSerial:0,expectsRelay,presetActive,presetQueued,progress};
+        const beat4::PresetFrame frame{0,s->presetTimeline.identity(),s->presetActivation,
+            expectsRelay?s->relayClock.activationSerial:0,expectsRelay,moving,position.valid,
+            presetActive,presetQueued,progress};
         auto content=beat4::presetFrameMessage(frame);
         const bool frameChanged=content!=s->presetFrameSent;
-        if(midiOut&&(frameChanged||s->gestureClock-s->presetFrameSentAt>=1)&&
+        if(midiOut&&(!s->relayDelivery.pending()||!moving||!position.valid)&&
+            (frameChanged||s->gestureClock-s->presetFrameSentAt>=1)&&
             (immediate||s->gestureClock-s->presetFrameSentAt>=.01)){
             auto outgoing=frame;outgoing.sequence=(++s->presetFrameSequence)&0x0fffffffu;
             const auto bytes=beat4::presetFrameMessage(outgoing);

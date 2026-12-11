@@ -58,16 +58,16 @@ int main() {
     assert(!beat4::newerPresetID(4,4));
     for(auto id:{0u,127u,128u,16383u,16384u,0x0fffffffu}){
       for(int p:{-1,0,8191,16381,16382}){
-        auto bytes=beat4::presetFrameMessage({id,id,id,true,63,-1,p});
-        assert(bytes[0]==0xf0&&bytes[23]==0xf7&&bytes[4]=='P'&&bytes[5]==1);
-        for(int i=1;i<23;++i)assert(bytes[i]<128);
-        for(int start:{6,10,14}){
+        auto bytes=beat4::presetFrameMessage({id,id,id,id,true,true,true,63,-1,p});
+        assert(bytes[0]==0xf0&&bytes[27]==0xf7&&bytes[4]=='P'&&bytes[5]==1);
+        for(int i=1;i<27;++i)assert(bytes[i]<128);
+        for(int start:{6,10,14,18}){
           std::uint32_t decoded=0;
           for(int i=0;i<4;++i)decoded|=std::uint32_t(bytes[start+i])<<(7*i);
           assert(decoded==id);
         }
-        assert(bytes[18]==1&&bytes[19]==63&&bytes[20]==127);
-        assert(bytes[21]+128*bytes[22]==(p<0?16383:p));
+        assert(bytes[22]==7&&bytes[23]==63&&bytes[24]==127);
+        assert(bytes[25]+128*bytes[26]==(p<0?16383:p));
       }
     }
 }
