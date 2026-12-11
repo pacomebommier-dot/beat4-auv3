@@ -32,6 +32,24 @@ inline int koalaLowerFloor(int word,int reply) noexcept {
     if((reply>>3)!=((word>>11)&7)||octave>=((word>>8)&7))return word;
     return (word&~(7<<8))|(octave<<8);
 }
+// Atomic KOALA state (B4K) and FLOOR return (B4F); 28-bit identity.
+inline std::array<uint8_t,15> koalaFrame(int pc,int word,uint32_t token) noexcept {
+ return {0xf0,0x7d,'B','4','K',1,uint8_t(token&127),uint8_t((token>>7)&127),
+  uint8_t((token>>14)&127),uint8_t((token>>21)&127),uint8_t(pc>=0&&pc<64?pc:127),
+  uint8_t(word&31),uint8_t((word>>5)&7),uint8_t((word>>8)&7),0xf7};
+}
+struct KoalaFloorReturn {uint32_t token=0;int pc=-1,floor=-1;};
+inline bool decodeKoalaFloor(const uint8_t* b,size_t n,KoalaFloorReturn& r) noexcept {
+ if(n!=13||b[0]!=0xf0||b[1]!=0x7d||b[2]!='B'||b[3]!='4'||b[4]!='F'||b[5]!=1||b[12]!=0xf7)return false;
+ for(size_t i=6;i<12;++i)if(b[i]>=128)return false;
+ if(b[10]>=64||b[11]>4)return false;
+ r={uint32_t(b[6])|(uint32_t(b[7])<<7)|(uint32_t(b[8])<<14)|(uint32_t(b[9])<<21),b[10],b[11]};
+ return true;
+}
+inline int matchedKoalaFloor(int word,int pc,uint32_t token,const KoalaFloorReturn& r) noexcept {
+ if(pc<0||pc>=64||r.pc!=pc||r.token!=token||r.floor<0||r.floor>4||r.floor>=((word>>8)&7)||(word&15)>=12)return word;
+ return (word&~(7<<8))|(r.floor<<8);
+}
 inline const char* noteName(int pitchClass) noexcept {
     static constexpr const char* names[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     return validSub(pitchClass) ? names[pitchClass] : "--";

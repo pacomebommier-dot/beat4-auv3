@@ -87,6 +87,9 @@ struct State {
     std::array<std::atomic<int>,128> koalaSettings{};
     int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
     double koalaSentAt=-1;
+    int koalaAtomicPC=-2,koalaAtomicWord=-1;
+    uint32_t koalaToken=0,koalaAtomicActivation=0;
+    double koalaAtomicSentAt=-1;
     void loadKoala(int pc,NSDictionary *song) {
         const int note=song[@"sub"]?[song[@"sub"] intValue]:-1;
         const NSUInteger rack=[beat4::koalaRacks() indexOfObject:song[@"rack"]?:NSNull.null];
@@ -407,6 +410,7 @@ Snapshot load(const State& s) noexcept {
     _state->relayClock.start(active,0,false);
     _state->relayClock.wasMoving=false;_state->relayClock.haveBeat=false;
     _state->relayLastSettings=~uint32_t(0);
+    _state->koalaAtomicPC=-2;_state->koalaAtomicSentAt=-1;
     _state->koalaSent=-1;_state->koalaProgram=-2;_state->koalaSentAt=-1;
     _state->presetProgressSent=-2;
     _state->presetProgressSentAt=-1;
@@ -603,6 +607,19 @@ Snapshot load(const State& s) noexcept {
                 if(statusChanged)s->revision.fetch_add(1);
                 continue;
             }
+            beat4::KoalaFloorReturn floorReply{};
+            if(beat4::decodeKoalaFloor(e->MIDI.data,e->MIDI.length,floorReply)){
+                const int pc=s->engine.active;
+                if(pc>=0&&pc<64&&pc==s->koalaAtomicPC&&s->presetActivation==s->koalaAtomicActivation){
+                    int word=s->koalaSettings[pc].load();
+                    if(word==s->koalaAtomicWord){
+                        const int updated=beat4::matchedKoalaFloor(word,pc,s->koalaToken,floorReply);
+                        if(updated!=word&&s->koalaSettings[pc].compare_exchange_strong(word,updated))
+                            s->revision.fetch_add(1);
+                    }
+                }
+                continue;
+            }
             if(type!=AURenderEventMIDI)continue;
             beat4::IncidentMidi incident{};
             if(beat4::decodeIncident(e->MIDI.data,e->MIDI.length,incident)){
@@ -616,20 +633,8 @@ Snapshot load(const State& s) noexcept {
                 }
                 continue;
             }
-            if(e->MIDI.data[0]==0xE4 && e->MIDI.length==3){
-                // FLOOR IN relays SET Koala's result, after the initiating note was routed.
-                const int pc=e->MIDI.data[1];
-                const int reply=e->MIDI.data[2];
-                if(pc<64 && pc==s->engine.active && reply<64){
-                    int settings=s->koalaSettings[pc].load();
-                    const int updated=beat4::koalaLowerFloor(settings,reply);
-                    if(updated!=settings){
-                        if(s->koalaSettings[pc].compare_exchange_strong(settings,updated))
-                            s->revision.fetch_add(1);
-                    }
-                }
-                continue;
-            }
+            // Legacy generation-only FLOOR return is not authoritative in this paired build.
+            if(e->MIDI.data[0]==0xE4 && e->MIDI.length==3)continue;
             if(e->MIDI.data[0]==0xF0)continue;
             s->journal.write(10,e->MIDI.data[0],e->MIDI.length>1?e->MIDI.data[1]:-1,e->MIDI.length>2?e->MIDI.data[2]:-1);
             // Realtime transport is one byte, without a MIDI channel. Never
@@ -928,6 +933,15 @@ Snapshot load(const State& s) noexcept {
             const int pc=s->engine.active;
             const int word=pc>=0&&pc<64?s->koalaSettings[pc].load():12;
             const int steps=pc>=0&&pc<64?s->cycleSteps[pc].load():16;
+            const bool atomicChanged=pc!=s->koalaAtomicPC||word!=s->koalaAtomicWord||s->presetActivation!=s->koalaAtomicActivation;
+            if(atomicChanged||s->gestureClock-s->koalaAtomicSentAt>=1){
+                const auto token=atomicChanged?(s->koalaToken+1)&0x0fffffffu:s->koalaToken;
+                const auto frame=beat4::koalaFrame(pc,word,token);
+                if(midiOut(sampleTime,4,frame.size(),frame.data())==noErr){
+                    s->koalaToken=token;s->koalaAtomicPC=pc;s->koalaAtomicWord=word;
+                    s->koalaAtomicActivation=s->presetActivation;s->koalaAtomicSentAt=s->gestureClock;
+                }
+            }
             // Deliver the PC before its settings. Repeat settings for a reloaded Mozaic.
             if((pc<0||pc==s->presetActiveSent)
                && (word!=s->koalaSent||pc!=s->koalaProgram||steps!=s->koalaStepsSent||s->gestureClock-s->koalaSentAt>=1)){

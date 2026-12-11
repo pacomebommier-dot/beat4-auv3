@@ -53,6 +53,22 @@ int main(){
     assert((koalaSettingsWord(-1,true,2,3,7)&31)==0);
     assert((koalaSettingsWord(2,true,2,3,7)&31)==18);
     assert(((koalaSettingsWord(-1,false,-1,9,128)>>5)&7)==0);
+    for(uint32_t token:{0u,127u,128u,16383u,16384u,0x0fffffffu}){
+      int word=koalaSettingsWord(7,true,6,4,127);
+      auto frame=koalaFrame(23,word,token);
+      assert(frame[0]==0xf0&&frame[14]==0xf7&&frame[4]=='K');
+      assert(frame[10]==23&&frame[11]==23&&frame[12]==6&&frame[13]==4);
+      std::array<uint8_t,13> reply{0xf0,0x7d,'B','4','F',1,frame[6],frame[7],frame[8],frame[9],23,2,0xf7};
+      KoalaFloorReturn r;
+      assert(decodeKoalaFloor(reply.data(),reply.size(),r)&&r.token==token);
+      assert(((matchedKoalaFloor(word,23,token,r)>>8)&7)==2);
+      assert(matchedKoalaFloor(word,24,token,r)==word);
+      assert(matchedKoalaFloor(word,23,(token+1)&0x0fffffffu,r)==word);
+      assert(!decodeKoalaFloor(reply.data(),reply.size()-1,r));
+      reply[11]=5;assert(!decodeKoalaFloor(reply.data(),reply.size(),r));
+    }
+    assert(koalaFrame(-1,12,0)[10]==127);
+    std::cout<<"Atomic KOALA frame and matched FLOOR return: PASS\n";
     std::cout<<"KOALA effective SUB and FLOOR return: PASS\n";
     std::cout<<"Songs, PG channel, tempo encoding, sub tuning and kick: PASS\n";
 }
