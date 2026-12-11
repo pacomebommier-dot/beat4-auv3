@@ -1,4 +1,6 @@
 #include "../Beat4AU/Beat4Program.hpp"
+#include "../Beat4AU/Beat4SampleKick.hpp"
+#include "../Beat4AU/Beat4KickSidechain.hpp"
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -114,5 +116,42 @@ int main(){
   expect(a.activated<0&&x.active==0&&x.selected<0&&a.tempo==0,"confirmed STOP at exact QUEUE boundary cancels activation");
  }
  assert(activationContract);
+ // Integration of the same native engines wired in AU render: tempo -> KICK -> DUCK.
+ for(const auto scenario : {0,1,2,3}){
+  ProgramMemory mm;mm.bpm[1]=(scenario==1?130:140);
+  mm.rampBars[1]=(scenario==0?-1:4);
+  if(scenario==3)mm.bpm[1]=0;
+  ProgramEngine x;HostPosition t{true,true,4,4,4,130};
+  const auto action=x.request(1,false,false,t,mm);
+  const bool activeRamp=scenario==2;
+  assert(action.activated==1&&x.tempoRamping()==activeRamp);
+  KickRamp filter;KickSidechain key;
+  filter.prepare(48000);key.prepare(48000);
+  constexpr double input=.5*.8*.70; // same source x ENC2 gain x output coefficient
+  double v=0, duck=0;
+  for(int n=0;n<24000;++n){
+   v=filter.next(input,x.tempoRamping());
+   duck=key.next(v,.5);
+  }
+  if(activeRamp) {
+   assert(std::abs(v-input*.177827941)<1e-6);
+   assert(std::abs(duck-v*.5)<1e-5);
+   assert(std::abs(v)<=KickRamp::ceiling);
+  } else {
+   assert(v==input&&near(duck,input*.5));
+  }
+  assert(key.next(v,0)==0);
+  assert(near(key.next(v,.5),duck));
+  // STOP cancels the RAMPE; smooth release reaches the unfiltered value.
+  t.moving=false;x.advance(t,mm);assert(!x.tempoRamping());
+  for(int n=0;n<10000;++n)v=filter.next(input,x.tempoRamping());
+  assert(v==input);
+  // A muted output yields exactly zero KICK and the key releases to zero.
+  v=filter.next(input,false,true);assert(v==0);
+  for(int n=0;n<48000;++n)duck=key.next(v,1);
+  assert(duck==0);
+  std::cerr<<"PASS: KICK/DUCK chain case "<<scenario<<'\n';
+ }
+
  std::cout<<"Selection ramps, confirmation and recovery PASS\n";
 }
