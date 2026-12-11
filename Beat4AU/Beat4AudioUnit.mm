@@ -364,11 +364,14 @@ Snapshot load(const State& s) noexcept {
         if(epoch==beat4::PresetEpoch{})epoch[0]=1;
         if([identifier isKindOfClass:NSString.class]&&[identifier length]>0&&[identifier length]<=64){
             NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
-            if([identifier rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound){
+            NSString *lineage=(NSString*)identifier;
+            if([lineage rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound){
+                // Even if storage is temporarily unavailable, retain the
+                // document's verified lineage; saving it must not erase ID.
+                _presetLineageID=[lineage copy];
                 NSURL *base=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
                 NSURL *dir=[base URLByAppendingPathComponent:@"BEAT4Presets" isDirectory:YES];
                 if(dir&&[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nullptr]){
-                    _presetLineageID=[identifier copy];
                     _state->presetBridge.bind(dir.fileSystemRepresentation,_presetLineageID.UTF8String,epoch);
                     return;
                 }
