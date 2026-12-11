@@ -19,6 +19,19 @@ constexpr double kTempoMin = 20, kTempoMax = 240;
 inline bool validProgram(int pg) noexcept {return pg >= 0 && pg < kNumberOfPrograms;}
 inline bool validBPM(double bpm) noexcept {return std::isfinite(bpm) && bpm >= 20 && bpm <= 240;}
 inline bool validSub(int pitchClass) noexcept {return pitchClass >= 0 && pitchClass < 12;}
+// KOALA's effective musical reference is independent of the stored SUB and KICK.
+inline int koalaSettingsWord(int sub, bool major, int rack, int floor, int revision) noexcept {
+    const bool configured=validSub(sub);
+    return ((revision&127)<<11)|(std::clamp(floor,0,4)<<8)
+         |((rack>=0&&rack<8?rack:0)<<5)
+         |(configured&&major?16:0)|(configured?sub:0);
+}
+inline int koalaLowerFloor(int word,int reply) noexcept {
+    if(reply<0||reply>=64||(word&15)>=12)return word;
+    const int octave=reply&7;
+    if((reply>>3)!=((word>>11)&7)||octave>=((word>>8)&7))return word;
+    return (word&~(7<<8))|(octave<<8);
+}
 inline const char* noteName(int pitchClass) noexcept {
     static constexpr const char* names[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     return validSub(pitchClass) ? names[pitchClass] : "--";

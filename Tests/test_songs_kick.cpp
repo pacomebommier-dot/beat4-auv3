@@ -36,5 +36,23 @@ int main(){
         std::abs(f.process(48000,subFrequency(5))-g.process(48000,subFrequency(7))));
     }
     assert(maxTransientDifference<0.02);
+    // All values: missing SUB must be C natural minor for KOALA only.
+    for(int sub=-1;sub<=12;++sub)for(bool major:{false,true})
+      for(int rack=0;rack<8;++rack)for(int floor=0;floor<=4;++floor)
+      for(int revision:{0,7,8,127}) {
+        const int word=koalaSettingsWord(sub,major,rack,floor,revision);
+        assert((word&15)==(validSub(sub)?sub:0));
+        assert(bool(word&16)==(validSub(sub)&&major));
+        assert(((word>>5)&7)==rack&&((word>>8)&7)==floor&&(word>>11)==revision);
+        const int reply=(revision&7)*8;
+        assert(((koalaLowerFloor(word,reply)>>8)&7)==0);
+        assert(koalaLowerFloor(word,((revision+1)&7)*8)==word);
+        assert(koalaLowerFloor(word,reply+7)==word);
+      }
+    assert(songs[8].subNote==-1);
+    assert((koalaSettingsWord(-1,true,2,3,7)&31)==0);
+    assert((koalaSettingsWord(2,true,2,3,7)&31)==18);
+    assert(((koalaSettingsWord(-1,false,-1,9,128)>>5)&7)==0);
+    std::cout<<"KOALA effective SUB and FLOOR return: PASS\n";
     std::cout<<"Songs, PG channel, tempo encoding, sub tuning and kick: PASS\n";
 }

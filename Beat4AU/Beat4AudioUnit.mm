@@ -92,10 +92,9 @@ struct State {
         const NSUInteger rack=[beat4::koalaRacks() indexOfObject:song[@"rack"]?:NSNull.null];
         const int octave=std::clamp([song[@"floor"] intValue],0,4);
         const int generation=((koalaSettings[pc].load()>>11)+1)&127;
-        koalaSettings[pc].store((generation<<11)|(octave<<8)
-            |((rack==NSNotFound?0:static_cast<int>(rack))<<5)
-            |([song[@"scaleMode"] isEqual:@"maj"]?16:0)
-            |(beat4::validSub(note)?note:12));
+        koalaSettings[pc].store(beat4::koalaSettingsWord(note,
+            [song[@"scaleMode"] isEqual:@"maj"],rack==NSNotFound?0:static_cast<int>(rack),
+            octave,generation));
     }
     std::array<std::atomic<double>,128> tempos;
     std::atomic<float> kickLevel{0.60f}, sidechainDepth{0.f};
@@ -172,7 +171,7 @@ struct State {
     beat4::ProgramMemory memories;
     double lastTempoSent=0;
     std::atomic<bool> midiOutputConfigured{false};
-    State() {for(auto& status:localPresets)status.store(0);for(int i=0;i<128;++i){notes[i].store(-1);koalaSettings[i].store(12);tempos[i].store(0);queues[i].store(0);cycleSteps[i].store(16);rampBars[i].store(-1);relaySettings[i].store(0);}}
+    State() {for(auto& status:localPresets)status.store(0);for(int i=0;i<128;++i){notes[i].store(-1);koalaSettings[i].store(beat4::koalaSettingsWord(-1,false,0,0,0));tempos[i].store(0);queues[i].store(0);cycleSteps[i].store(16);rampBars[i].store(-1);relaySettings[i].store(0);}}
 };
 // Stable, realtime-readable callback slots. Host callbacks are installed during
 // allocateRenderResources, which can occur after internalRenderBlock is queried.
@@ -610,10 +609,8 @@ Snapshot load(const State& s) noexcept {
                 const int reply=e->MIDI.data[2];
                 if(pc<64 && pc==s->engine.active && reply<64){
                     int settings=s->koalaSettings[pc].load();
-                    const int octave=reply&7;
-                    if((settings&15)<12 && (reply>>3)==((settings>>11)&7)
-                       && octave<((settings>>8)&7)){
-                        const int updated=(settings&~(7<<8))|(octave<<8);
+                    const int updated=beat4::koalaLowerFloor(settings,reply);
+                    if(updated!=settings){
                         if(s->koalaSettings[pc].compare_exchange_strong(settings,updated))
                             s->revision.fetch_add(1);
                     }
