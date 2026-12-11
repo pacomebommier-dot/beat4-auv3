@@ -63,6 +63,16 @@ struct SetEngine {
  int beforeCursor=-1,beforeActive=-1,beforeQueued=-1,beforeReached=-1;
  RequestOrigin beforeOrigin=RequestOrigin::None;
  int first() const noexcept {for(int i=0;i<kSetCount;++i)if(slots[i]>=0)return i;return -1;}
+ // Opening selection is independent of SET ON/OFF and its old cursor.
+ int openingSong(int savedActive) const noexcept {
+  const int index=first();
+  return index>=0?slots[index]:(savedActive>=0&&savedActive<64?savedActive:0);
+ }
+ ProgramAction openStopped(int savedActive,const HostPosition& h,const ProgramMemory& m) noexcept {
+  if(!h.valid||h.moving)return {};
+  const int index=first();
+  return index>=0?pad(index,h,m):request(openingSong(savedActive),RequestOrigin::Page,-1,h,m);
+ }
  int last() const noexcept {for(int i=kSetCount-1;i>=0;--i)if(slots[i]>=0)return i;return -1;}
  void toggleFromXone() noexcept {enable(!on);}
  void assign(int index,int pc) noexcept {

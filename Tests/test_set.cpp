@@ -90,5 +90,23 @@ int main(){
  assert(gesture.event(false,1.6)==Gesture::Long);
  assert(gesture.event(true,2)==Gesture::None);gesture.cancel();
  assert(gesture.event(false,3)==Gesture::None);
+ // Opening rule: no implicit PLAY, no cursor or QUEUE as fallback.
+ for(bool enabled:{false,true}){
+  SetEngine opening;opening.assign(3,11);opening.assign(6,23);
+  opening.cursor=6;opening.on=enabled;
+  assert(opening.openingSong(42)==11);
+  const auto blocked=opening.openStopped(42,{true,true,4,4,4,128},m);
+  assert(blocked.activated<0&&opening.program.active<0&&opening.cursor==6);
+  const auto started=opening.openStopped(42,{true,false,4,4,4,128},m);
+  assert(started.activated==11&&started.sendPC&&opening.cursor==3&&opening.activePosition==3&&opening.on==enabled);
+ }
+ {
+  SetEngine empty;empty.cursor=4;
+  assert(empty.openingSong(42)==42&&empty.openingSong(63)==63&&empty.openingSong(-1)==0&&empty.openingSong(64)==0);
+  assert(empty.openStopped(42,{false,false,4,4,4,128},m).activated<0);
+  assert(empty.openStopped(42,{true,false,4,4,4,128},m).activated==42);
+  assert(empty.program.selected<0);
+ }
+ std::cout<<"Opening SONG priority and stopped-only load: PASS\n";
  std::cout<<"SET cursor, duplicates, queue replacement, terminal/reset, gesture PASS\n";
 }

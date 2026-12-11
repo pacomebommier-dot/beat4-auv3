@@ -83,6 +83,7 @@ struct State {
     std::atomic<bool> transportValid{false}, musicalValid{false}, moving{false}, transportChanged{false};
     std::atomic<int> currentPG{-1};
     std::atomic<bool> loadAcid{true};
+    std::atomic<int> openingSavedPC{-1};
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
     int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
@@ -724,7 +725,10 @@ Snapshot load(const State& s) noexcept {
             const auto command=s->commands[r];
             if(command.kind==1)s->set.enable(command.value!=0,position);
             else if(command.kind==2)s->set.assign(command.index,command.value);
-            else if(command.kind==3)apply(s->set.pad(command.index,position,s->memories));
+            else if(command.kind==3){
+                if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0)s->loadAcid.store(false);
+                apply(s->set.pad(command.index,position,s->memories));
+            }
             else if(command.kind==4)playGesture(command.value!=0);
             else if(command.kind==5){apply(s->set.advance(position,s->memories));s->set.reset();}
             else if(command.kind==6){
@@ -744,8 +748,12 @@ Snapshot load(const State& s) noexcept {
             r=(r+1)%s->commands.size();
         }
         s->readCommand.store(r,std::memory_order_release);
-        if(position.valid&&midiOut&&s->loadAcid.exchange(false))
-            apply(s->set.request(0,beat4::RequestOrigin::Page,-1,position,s->memories));
+        // C09C.1: selection policy only; bank-ready handshake remains a
+        // prerequisite for the paired persistence delivery.
+        if(position.valid&&!moving&&midiOut&&s->loadAcid.exchange(false)){
+            const auto opening=s->set.openStopped(s->openingSavedPC.load(),position,s->memories);
+            if(!apply(opening))s->loadAcid.store(true);
+        }
         apply(s->set.advance(position,s->memories));
         s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
         s->relayCanceled.store(s->relayDelivery.canceled);s->relayDropped.store(s->relayDelivery.dropped);
@@ -1171,6 +1179,10 @@ Snapshot load(const State& s) noexcept {
     @synchronized(self){
         NSMutableDictionary *state=[[super fullState] mutableCopy]?:[NSMutableDictionary new];
         if(_state){NSData *data=[self exportConfigurationData:nil];if(data){state[@"BEAT4ConfigurationJSON"]=data;state[@"BEAT4ConfigurationMode"]=@"replace";}}
+        if(_state){
+            const int active=_state->loadAcid.load()?_state->openingSavedPC.load():_state->currentPG.load();
+            if(active>=0&&active<64)state[@"BEAT4LastActiveSong"]=@(active);
+        }
         if(_floorSessionID)state[@"BEAT4FloorSessionID"]=_floorSessionID;
         if(_kickSelection){
             if(_importedKickData)state[@"BEAT4KickWAV"]=_importedKickData;
@@ -1211,6 +1223,8 @@ Snapshot load(const State& s) noexcept {
             }
             if(![self applyConfiguration:config replaceSongs:[state[@"BEAT4ConfigurationMode"] isEqual:@"replace"] error:nil])return;
             _floorSessionID=[sessionID copy];
+            id lastActive=state[@"BEAT4LastActiveSong"];
+            _state->openingSavedPC.store(beat4::configNumber(lastActive,0,63)?[lastActive intValue]:-1);
             _state->loadAcid.store(true);
         }
         [super setFullState:state];
