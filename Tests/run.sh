@@ -15,3 +15,6 @@ done
 
 "$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_preset_store.cpp" -o "$TMP/test_preset_store"
 "$TMP/test_preset_store"
+
+"$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_preset_transactions.cpp" -o "$TMP/test_preset_transactions"
+"$TMP/test_preset_transactions"
