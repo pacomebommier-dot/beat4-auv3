@@ -48,8 +48,14 @@ struct PresetLedger {
         if(slot<0||slot>=presetSlotCount)return false;
         // Observe high revisions even if a record conflicts, to prevent reuse.
         for(const auto* r:{&primary,&backup})if(validPreset(*r)&&r->revision>clock)clock=r->revision;
+        // A shared unversioned seed must come from the explicitly chosen
+        // migration reference. Opening another legacy copy cannot reseed it.
+        // Revision zero has no historical chronology; unresolved empty slots
+        // still require migration arbitration outside this policy.
         const auto chosen=resolvePreset(primary,backup,slots[slot]);
         if(chosen.source==PresetResolution::Conflict)return false;
+        if(chosen.record.revision==0&&slots[slot].kind==PresetKind::Present&&
+           slots[slot].revision==0&&validPreset(slots[slot]))return true;
         slots[slot]=chosen.record;
         if(slots[slot].revision>clock)clock=slots[slot].revision;
         return true;

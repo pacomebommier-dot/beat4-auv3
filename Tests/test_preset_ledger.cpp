@@ -11,6 +11,7 @@ int main(){
  test("legacy missing primary recovery",resolvePreset(none,p(2),none).source==PresetResolution::Backup);
  test("corrupt primary recovery",resolvePreset(p(128),p(2),none).record.values[0]==2);
  test("legacy import not SAVE",a.merge(8,p(1),none)&&a.clock==0);
+ test("older legacy copy cannot reseed an adopted baseline",a.merge(8,p(11),p(12))&&a.clock==0&&a.slots[8].values[0]==1);
  test("explicit SAVE",a.edit(8,p(3))&&a.clock==1&&a.slots[8].revision==1);
  test("old copy cannot replace SAVE",a.merge(8,p(1),p(2))&&a.slots[8].values[0]==3&&a.clock==1);
  test("independent slots",a.edit(9,p(4))&&a.slots[8].revision==1&&a.slots[9].revision==2);
@@ -27,5 +28,5 @@ int main(){
  auto r=p(-1);r.values[14]=16383;r.values[15]=127;
  test("known zero, unknown and 14bit values preserved",a.edit(135,r)&&a.slots[135].values==r.values);
  a.clock=UINT64_MAX;test("revision exhaustion fails closed",!a.edit(8,p(1)));
- std::cout<<"19/19 PASS\n";
+ std::cout<<"20/20 PASS\n";
 }
