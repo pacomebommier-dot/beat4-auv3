@@ -12,6 +12,8 @@
 #import "Beat4Songs.hpp"
 #import "Beat4Program.hpp"
 #import "Beat4PresetTimeline.hpp"
+#import "Beat4PresetBridge.hpp"
+#include <cstdlib>
 #import "Beat4Set.hpp"
 #import "Beat4Journal.hpp"
 #import "Beat4Incidents.hpp"
@@ -84,6 +86,7 @@ struct State {
     std::atomic<int> currentPG{-1};
     std::atomic<bool> loadAcid{true};
     std::atomic<int> openingSavedPC{-1};
+    beat4::PresetBridge presetBridge; // render queues, disk worker separate
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
     int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
@@ -237,6 +240,8 @@ Snapshot load(const State& s) noexcept {
     AUHostMusicalContextBlock _cachedMusical;
     AUMIDIOutputEventBlock _cachedMIDIOutput;
     dispatch_source_t _setPersistenceTimer;
+    dispatch_source_t _presetPersistenceTimer;
+    NSString *_presetLineageID;
     uint64_t _lastPersistedSet;
     int _lastPersistedReached,_lastPersistedCursor;
     NSString *_floorSessionID;
@@ -245,6 +250,8 @@ Snapshot load(const State& s) noexcept {
     uint64_t _setImportSerial;
 }
 - (void)refreshHostCallbacks:(BOOL)replace;
+- (void)servicePresetBridge;
+- (void)bindPresetBridge:(id)identifier;
 - (BOOL)installKickData:(NSData *)data;
 @end
 
@@ -331,9 +338,46 @@ Snapshot load(const State& s) noexcept {
     dispatch_source_set_timer(_setPersistenceTimer,dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),250*NSEC_PER_MSEC,10*NSEC_PER_MSEC);
     dispatch_source_set_event_handler(_setPersistenceTimer,^{[weakSelf persistSetSnapshot];});
     dispatch_resume(_setPersistenceTimer);
+    dispatch_queue_t presetQueue=dispatch_queue_create("beat4.preset.storage",DISPATCH_QUEUE_SERIAL);
+    _presetPersistenceTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,presetQueue);
+    dispatch_source_set_timer(_presetPersistenceTimer,dispatch_time(DISPATCH_TIME_NOW,20*NSEC_PER_MSEC),20*NSEC_PER_MSEC,5*NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(_presetPersistenceTimer,^{[weakSelf servicePresetBridge];});
+    dispatch_resume(_presetPersistenceTimer);
     return self;
 }
-- (void)dealloc {if(_setPersistenceTimer)dispatch_source_cancel(_setPersistenceTimer);}
+- (void)dealloc {
+    if(_setPersistenceTimer)dispatch_source_cancel(_setPersistenceTimer);
+    if(_presetPersistenceTimer)dispatch_source_cancel(_presetPersistenceTimer);
+}
+- (void)servicePresetBridge {
+    // All filesystem access is on the serial non-audio worker.
+    @synchronized(self){if(_state)_state->presetBridge.service();}
+}
+- (void)bindPresetBridge:(id)identifier {
+    // Called under the same lock as the worker. Never infer lineage from
+    // filename, FLOOR session, or another instance's defaults.
+    @synchronized(self){
+        _presetLineageID=nil;
+        beat4::PresetEpoch epoch{};
+        arc4random_buf(epoch.data(),epoch.size());
+        for(auto& byte:epoch)byte&=127;
+        if(epoch==beat4::PresetEpoch{})epoch[0]=1;
+        if([identifier isKindOfClass:NSString.class]&&[identifier length]>0&&[identifier length]<=64){
+            NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"];
+            if([identifier rangeOfCharacterFromSet:allowed.invertedSet].location==NSNotFound){
+                NSURL *base=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
+                NSURL *dir=[base URLByAppendingPathComponent:@"BEAT4Presets" isDirectory:YES];
+                if(dir&&[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nullptr]){
+                    _presetLineageID=[identifier copy];
+                    _state->presetBridge.bind(dir.fileSystemRepresentation,_presetLineageID.UTF8String,epoch);
+                    return;
+                }
+            }
+        }
+        // Unmigrated legacy documents remain untouched. No implicit seed.
+        _state->presetBridge.bind("","",epoch);
+    }
+}
 - (NSString*)floorSessionKey {
     return _floorSessionID.length?[@"beat4.session-floor." stringByAppendingString:_floorSessionID]:nil;
 }
@@ -596,6 +640,10 @@ Snapshot load(const State& s) noexcept {
             }
             const auto type=e->head.eventType;
             if((type!=AURenderEventMIDI && type!=AURenderEventMIDISysEx) || e->MIDI.length<1)continue;
+            // B4J request is consumed before legacy MIDI. No disk IO, lock
+            // or allocation in the render callback; a lost ACK is retried
+            // with the identical operation ID by the paired M2.
+            if(s->presetBridge.receive(e->MIDI.data,e->MIDI.length))continue;
             beat4::LocalPresetStatus localStatus{};
             if(beat4::decodeLocalPresetStatus(e->MIDI.data,e->MIDI.length,localStatus)){
                 bool statusChanged=false;
@@ -970,6 +1018,14 @@ Snapshot load(const State& s) noexcept {
                 }
             }
         }
+        if(midiOut){
+            beat4::PresetReply reply{};
+            for(int i=0;i<4&&s->presetBridge.peekReply(reply);++i){
+                const auto bytes=beat4::presetReplyMessage(reply);
+                if(midiOut(sampleTime,4,bytes.size(),bytes.data())!=noErr)break;
+                s->presetBridge.popReply();
+            }
+        }
         const int duckWord=beat4::kickDuckMIDI(duck);
         if(midiOut && (duckWord!=s->duckSent || (duckWord>0 && s->gestureClock-s->duckSentAt>=.04))){
             // Private Preset Song State cable, channel 2 pitch bend. Channel 1
@@ -1184,6 +1240,7 @@ Snapshot load(const State& s) noexcept {
             if(active>=0&&active<64)state[@"BEAT4LastActiveSong"]=@(active);
         }
         if(_floorSessionID)state[@"BEAT4FloorSessionID"]=_floorSessionID;
+        if(_presetLineageID)state[@"BEAT4PresetLineageID"]=_presetLineageID;
         if(_kickSelection){
             if(_importedKickData)state[@"BEAT4KickWAV"]=_importedKickData;
             state[@"BEAT4SidechainDepth"]=@(_state->sidechainDepth.load());
@@ -1227,6 +1284,7 @@ Snapshot load(const State& s) noexcept {
             _state->openingSavedPC.store(beat4::configNumber(lastActive,0,63)?[lastActive intValue]:-1);
             _state->loadAcid.store(true);
         }
+        if(_state)[self bindPresetBridge:state[@"BEAT4PresetLineageID"]];
         [super setFullState:state];
         if(_kickSelection){
             [self resetKickWAV];
