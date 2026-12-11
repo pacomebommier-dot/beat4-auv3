@@ -789,8 +789,11 @@ Snapshot load(const State& s) noexcept {
             presetActive,presetQueued,progress};
         auto content=beat4::presetFrameMessage(frame);
         const bool frameChanged=content!=s->presetFrameSent;
+        // M2 consumes a terminal status only on an authoritative state frame.
+        // Refresh at 20 ms while waiting at the expected terminal point.
+        const double frameHeartbeat=expectsRelay&&progress==16382?.02:1.;
         if(midiOut&&(!s->relayDelivery.pending()||!moving||!position.valid)&&
-            (frameChanged||s->gestureClock-s->presetFrameSentAt>=1)&&
+            (frameChanged||s->gestureClock-s->presetFrameSentAt>=frameHeartbeat)&&
             (immediate||s->gestureClock-s->presetFrameSentAt>=.01)){
             auto outgoing=frame;outgoing.sequence=(++s->presetFrameSequence)&0x0fffffffu;
             const auto bytes=beat4::presetFrameMessage(outgoing);
