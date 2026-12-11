@@ -110,7 +110,8 @@ private:
  double beginTempo(const HostPosition& h,double target,int bars) noexcept {
   ramp=false;
   if(bars<0||tempoPitchBend14(target)<0)return 0;
-  if(!h.moving||bars==0)return target;
+  // Do not arm interpolation (or its KICK treatment) for the same MIDI tempo.
+  if(!h.moving||bars==0||tempoPitchBend14(h.bpm)==tempoPitchBend14(target))return target;
   startBPM=h.bpm;targetBPM=target;rampStart=h.beat;
   rampLength=bars*h.barLength;ramp=true;
   return startBPM;
@@ -126,7 +127,8 @@ private:
  ProgramAction activate(int pc,bool local,const HostPosition& h,const ProgramMemory& m) noexcept {
   const bool changed=active!=pc;
   active=pc;selected=-1;uncertain=false;estimated=local;
-  ProgramAction a{pc,local,valid(h)?beginTempo(h,m.bpm[pc],m.rampBars[pc]):0,h.beat,true};
+  // OFF disables interpolation, not the valid tempo of the activated SONG.
+  ProgramAction a{pc,local,valid(h)?beginTempo(h,m.bpm[pc],std::max(0,m.rampBars[pc])):0,h.beat,true};
   if(!valid(h)){ramp=false;haveBeat=false;cycleKnown=false;wasMoving=false;return a;}
   if(!h.moving){ramp=false;cycleKnown=false;wasMoving=false;}
   else if(changed||!cycleKnown){cycleOrigin=h.beat;cycleKnown=true;wasMoving=true;}
