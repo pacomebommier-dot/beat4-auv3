@@ -45,4 +45,29 @@ int main() {
     timing.queue(13, 44, 52);
     assert(timing.progress(44) == 0);
     assert(timing.progress(48) == 8191);
+    const auto queuedID=timing.identity();
+    timing.queue(13,45,52);assert(timing.identity()==queuedID);
+    timing.activate(13,48,52);assert(timing.identity()==queuedID&&timing.matchesActive(13));
+    timing.activate(13,48,52);assert(timing.identity()!=queuedID);
+    const auto activeID=timing.identity();
+    timing.reset();assert(timing.identity()!=activeID);
+    const auto idleID=timing.identity();
+    timing.reset();assert(timing.identity()==idleID);
+    assert(beat4::newerPresetID(0,0x0fffffffu));
+    assert(!beat4::newerPresetID(0x0fffffffu,0));
+    assert(!beat4::newerPresetID(4,4));
+    for(auto id:{0u,127u,128u,16383u,16384u,0x0fffffffu}){
+      for(int p:{-1,0,8191,16381,16382}){
+        auto bytes=beat4::presetFrameMessage({id,id,id,true,63,-1,p});
+        assert(bytes[0]==0xf0&&bytes[23]==0xf7&&bytes[4]=='P'&&bytes[5]==1);
+        for(int i=1;i<23;++i)assert(bytes[i]<128);
+        for(int start:{6,10,14}){
+          std::uint32_t decoded=0;
+          for(int i=0;i<4;++i)decoded|=std::uint32_t(bytes[start+i])<<(7*i);
+          assert(decoded==id);
+        }
+        assert(bytes[18]==1&&bytes[19]==63&&bytes[20]==127);
+        assert(bytes[21]+128*bytes[22]==(p<0?16383:p));
+      }
+    }
 }

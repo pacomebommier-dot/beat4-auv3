@@ -143,6 +143,10 @@ struct State {
     int presetActiveSent=-2, presetQueuedSent=-2;
     double presetStateSentAt=-1;
     beat4::PresetTimeline presetTimeline;
+    std::array<std::uint8_t,24> presetFrameSent{};
+    uint32_t presetFrameSequence=0;
+    double presetFrameSentAt=-1;
+    bool presetRelayExpected=false;
     int presetProgressSent=-2;
     double presetProgressSentAt=-1;
     double gestureClock=0;
@@ -397,6 +401,8 @@ Snapshot load(const State& s) noexcept {
     _state->presetQueuedSent=-2;
     _state->presetStateSentAt=-1;
     _state->presetTimeline.reset();
+    _state->presetFrameSent.fill(0);_state->presetFrameSentAt=-1;
+    _state->presetRelayExpected=false;
     _state->relayDelivery.invalidate();
     _state->relayClock.start(active,0,false);
     _state->relayClock.wasMoving=false;_state->relayClock.haveBeat=false;
@@ -494,6 +500,9 @@ Snapshot load(const State& s) noexcept {
             if(draft)s->memories.rampBars[pc]=(draft&1)?((draft&63)>>1)-1:-1;
         };
         loadRampDraft();
+        const bool relayDiscontinuity=!position.valid||!moving||
+            (s->relayClock.haveBeat&&beat<s->relayClock.lastBeat-1e-7);
+        if(relayDiscontinuity)s->presetRelayExpected=false;
         s->relayClock.observe(position);
         auto presetEnd=[&](double boundary, const beat4::RelaySettings& settings, bool phaseKnown){
             return boundary+(position.valid&&moving&&phaseKnown&&settings.enabled ? settings.fade*position.barLength : 0.);
@@ -511,9 +520,11 @@ Snapshot load(const State& s) noexcept {
             if(status!=noErr){s->relayFailures.fetch_add(1);midiFailure(packet.program,4);}
             else {
                 s->journal.write(packet.kind==2?21:packet.kind==3?22:20,packet.program,packet.previous,packet.effectiveBeat);
-                if(packet.kind==2 || packet.kind==3)
+                if(packet.kind==2 || packet.kind==3){
+                    s->presetRelayExpected=packet.kind==2&&packet.settings.enabled&&packet.phaseKnown&&position.valid&&moving;
                     s->presetTimeline.activate(packet.program,packet.effectiveBeat,
                         presetEnd(packet.effectiveBeat,packet.settings,packet.phaseKnown));
+                }
             }
             return status==noErr;
         };
@@ -529,6 +540,7 @@ Snapshot load(const State& s) noexcept {
                 if(status!=noErr){s->set.outputFailed(previousActive,a.activated);return false;}
             }
             if(a.activated>=0&&a.newCycle){
+                s->presetRelayExpected=false;
                 const int outgoing=s->relayClock.active;
                 if(outgoing>=0&&position.valid&&position.moving){
                     const auto settings=beat4::unpackRelaySettings(s->relaySettings[outgoing].load());
@@ -766,6 +778,23 @@ Snapshot load(const State& s) noexcept {
         s->presetTimeline.observeTransport(transportOK,moving);
         const int progress=s->presetTimeline.progress(beat);
         const bool immediate=progress<=0 || progress==16382;
+        // Supplement legacy EF/E0 (M3/M4 still use them). The paired M2 will
+        // consume B4P instead, so no frame can mix old state and new progress.
+        const bool expectsRelay=s->presetRelayExpected&&presetQueued<0&&
+            position.valid&&moving&&s->presetTimeline.matchesActive(presetActive)&&
+            s->relayClock.activationValid&&s->relayClock.active==presetActive;
+        const beat4::PresetFrame frame{0,s->presetTimeline.identity(),
+            expectsRelay?s->relayClock.activationSerial:0,expectsRelay,presetActive,presetQueued,progress};
+        auto content=beat4::presetFrameMessage(frame);
+        const bool frameChanged=content!=s->presetFrameSent;
+        if(midiOut&&(frameChanged||s->gestureClock-s->presetFrameSentAt>=1)&&
+            (immediate||s->gestureClock-s->presetFrameSentAt>=.01)){
+            auto outgoing=frame;outgoing.sequence=(++s->presetFrameSequence)&0x0fffffffu;
+            const auto bytes=beat4::presetFrameMessage(outgoing);
+            if(midiOut(sampleTime,4,bytes.size(),bytes.data())==noErr){
+                s->presetFrameSent=content;s->presetFrameSentAt=s->gestureClock;
+            }
+        }
         if(midiOut && presetActive==s->presetActiveSent && presetQueued==s->presetQueuedSent &&
            (progress!=s->presetProgressSent || s->presetProgressSentAt<s->presetStateSentAt) &&
            (immediate || s->gestureClock-s->presetProgressSentAt>=.01)){
