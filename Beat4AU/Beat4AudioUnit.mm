@@ -13,6 +13,7 @@
 #import "Beat4Program.hpp"
 #import "Beat4PresetTimeline.hpp"
 #import "Beat4PresetBridge.hpp"
+#import "Beat4PresetSeed.hpp"
 #include <cstdlib>
 #import "Beat4Set.hpp"
 #import "Beat4Journal.hpp"
@@ -251,7 +252,7 @@ Snapshot load(const State& s) noexcept {
 }
 - (void)refreshHostCallbacks:(BOOL)replace;
 - (void)servicePresetBridge;
-- (void)bindPresetBridge:(id)identifier;
+- (void)bindPresetBridge:(id)identifier seed:(id)seed;
 - (BOOL)installKickData:(NSData *)data;
 @end
 
@@ -353,7 +354,7 @@ Snapshot load(const State& s) noexcept {
     // All filesystem access is on the serial non-audio worker.
     @synchronized(self){if(_state)_state->presetBridge.service();}
 }
-- (void)bindPresetBridge:(id)identifier {
+- (void)bindPresetBridge:(id)identifier seed:(id)seed {
     // Called under the same lock as the worker. Never infer lineage from
     // filename, FLOOR session, or another instance's defaults.
     @synchronized(self){
@@ -372,6 +373,15 @@ Snapshot load(const State& s) noexcept {
                 NSURL *base=[[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
                 NSURL *dir=[base URLByAppendingPathComponent:@"BEAT4Presets" isDirectory:YES];
                 if(dir&&[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nullptr]){
+                    // An explicit complete migration seed is accepted only
+                    // for a pristine lineage. Existing adopted data wins.
+                    // This is the non-render fullState path, under the
+                    // storage worker's lock.
+                    beat4::PresetStore store(dir.fileSystemRepresentation,_presetLineageID.UTF8String);
+                    if([seed isKindOfClass:NSData.class]){
+                        NSData *data=(NSData*)seed;
+                        (void)beat4::provisionPresetStore(store,static_cast<const uint8_t*>(data.bytes),data.length);
+                    }
                     _state->presetBridge.bind(dir.fileSystemRepresentation,_presetLineageID.UTF8String,epoch);
                     return;
                 }
@@ -1287,7 +1297,7 @@ Snapshot load(const State& s) noexcept {
             _state->openingSavedPC.store(beat4::configNumber(lastActive,0,63)?[lastActive intValue]:-1);
             _state->loadAcid.store(true);
         }
-        if(_state)[self bindPresetBridge:state[@"BEAT4PresetLineageID"]];
+        if(_state)[self bindPresetBridge:state[@"BEAT4PresetLineageID"] seed:state[@"BEAT4PresetMigrationSeed"]];
         [super setFullState:state];
         if(_kickSelection){
             [self resetKickWAV];

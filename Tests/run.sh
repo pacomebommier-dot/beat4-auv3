@@ -21,3 +21,6 @@ done
 
 "$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_preset_bridge.cpp" -o "$TMP/test_preset_bridge"
 "$TMP/test_preset_bridge"
+
+"$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_preset_seed.cpp" -o "$TMP/test_preset_seed"
+"$TMP/test_preset_seed"
