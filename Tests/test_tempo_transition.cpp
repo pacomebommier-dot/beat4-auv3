@@ -55,5 +55,64 @@ int main(){
  h={true,true,9,8,4,128};failure.request(1,true,false,h,m);failure.outputFailed(0,1);
  h.beat=1;h.barStart=0;failure.advance(h,m);h.beat=8;
  assert(failure.advance(h,m).activated<0&&failure.uncertain&&failure.active==0);
+ // Regression: disabled interpolation must not suppress a valid SONG tempo.
+ // Use independent scenarios and report all failed assertions before aborting.
+ bool activationContract=true;
+ auto expect=[&](bool ok,const char* name){
+  std::cerr<<(ok?"PASS: ":"FAIL: ")<<name<<'\n';
+  activationContract=activationContract&&ok;
+ };
+ {
+  ProgramMemory mm;mm.bpm[1]=140;mm.rampBars[1]=-1;
+  ProgramEngine x;HostPosition t{true,false,0,0,4,128};
+  auto a=x.request(1,true,false,t,mm);
+  expect(a.activated==1&&a.sendPC&&near(a.tempo,140)&&!x.tempoRamping(),"STOP OFF applies tempo immediately");
+ }
+ {
+  ProgramMemory mm;mm.bpm[1]=140;mm.rampBars[1]=-1;
+  ProgramEngine x;HostPosition t{true,false,0,0,4,128};
+  x.request(0,true,false,t,mm);t.moving=true;t.beat=1;
+  x.advance(t,mm);auto a=x.request(1,true,false,t,mm);
+  expect(a.activated<0&&a.tempo==0&&!x.tempoRamping(),"QUEUE OFF does not change tempo");
+  t.beat=4;a=x.advance(t,mm);
+  expect(a.activated==1&&a.sendPC&&near(a.tempo,140)&&!x.tempoRamping(),"PLAY OFF applies tempo at activation");
+  t.beat=5;expect(x.advance(t,mm).tempo==0,"OFF leaves no residual ramp");
+ }
+ for(bool moving:{false,true}){
+  ProgramMemory mm;mm.bpm[1]=0;mm.rampBars[1]=-1;
+  ProgramEngine x;HostPosition t{true,moving,0,0,4,128};
+  auto a=x.request(1,false,false,t,mm);
+  expect(a.activated==1&&a.tempo==0&&!x.tempoRamping(),"missing BPM emits no tempo");
+ }
+ {
+  ProgramMemory mm;mm.bpm[1]=130;mm.rampBars[1]=4;
+  ProgramEngine x;HostPosition t{true,true,4,4,4,130};
+  auto a=x.request(1,false,false,t,mm);
+  expect(a.activated==1&&near(a.tempo,130)&&!x.tempoRamping(),"equal BPM does not arm KICK ramp");
+  t.beat=8;expect(x.advance(t,mm).tempo==0,"equal BPM has no later tempo interpolation");
+  // Host tempo readback may be quantized by the MIDI 14-bit mapping.
+  t.bpm=20+tempoPitchBend14(130)*220./16383.;
+  a=x.request(2,false,false,t,mm);a=x.request(1,false,false,t,mm);
+  expect(a.activated==1&&!x.tempoRamping(),"equal encoded BPM does not arm ramp");
+ }
+ {
+  ProgramMemory mm;mm.bpm[1]=140;mm.rampBars[1]=4;
+  mm.bpm[2]=135;mm.rampBars[2]=-1;
+  ProgramEngine x;HostPosition t{true,true,4,4,4,128};
+  auto a=x.request(1,false,false,t,mm);
+  expect(a.activated==1&&x.tempoRamping()&&near(a.tempo,128),"unequal BPM still arms configured ramp");
+  t.beat=8;t.barStart=8;t.bpm=130;
+  a=x.request(2,false,false,t,mm);
+  expect(a.activated==2&&near(a.tempo,135)&&!x.tempoRamping(),"new OFF activation cancels previous ramp and applies new BPM");
+ }
+ {
+  ProgramMemory mm;mm.bpm[1]=140;mm.rampBars[1]=-1;
+  ProgramEngine x;HostPosition t{true,false,0,0,4,128};
+  x.request(0,true,false,t,mm);t.moving=true;t.beat=1;x.advance(t,mm);
+  x.request(1,true,false,t,mm);t.beat=4;t.moving=false;
+  auto a=x.advance(t,mm);
+  expect(a.activated<0&&x.active==0&&x.selected<0&&a.tempo==0,"confirmed STOP at exact QUEUE boundary cancels activation");
+ }
+ assert(activationContract);
  std::cout<<"Selection ramps, confirmation and recovery PASS\n";
 }
