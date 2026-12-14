@@ -1,0 +1,23 @@
+name: GOLDEN residual tests only
+on:
+  push:
+    branches: [tests/golden-v1575-residual]
+jobs:
+  store-tests:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          clang++ -std=c++17 -fobjc-arc Tests/test_golden_residual.mm -framework Foundation -o "$RUNNER_TEMP/golden_residual"
+          "$RUNNER_TEMP/golden_residual"
+  au-tests:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash Tests/native_snapshots.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: residual-test-traces
+          path: native-snapshots/
+          if-no-files-found: warn

@@ -8,6 +8,7 @@
 #include <cassert>
 #include <cmath>
 #include "../Beat4AU/Beat4Songs.hpp"
+#include "../Beat4AU/Beat4Config.h"
 #include "../Beat4AU/Beat4Relay.hpp"
 #include "../Beat4AU/Beat4OpeningGate.hpp"
 #include "../Beat4AU/Beat4PresetSeed.hpp"
@@ -57,8 +58,18 @@ static void finishSnapshotOpening(Beat4AudioUnit *unit,NSMutableData *challenge,
 @interface Beat4ViewController (SnapshotTest)
 - (void)updateDisplay:(CADisplayLink *)link;
 - (UIMenu *)padColorMenuForProgram:(NSInteger)pc;
+- (void)dragBPM:(UIPanGestureRecognizer*)gesture;
+- (void)saveRamp:(id)sender;
 @end
 
+@interface GoldenTestPan : UIPanGestureRecognizer
+@property(nonatomic,assign) UIGestureRecognizerState testState;
+@property(nonatomic,assign) CGFloat testX;
+@end
+@implementation GoldenTestPan
+- (UIGestureRecognizerState)state{return self.testState;}
+- (CGPoint)translationInView:(UIView*)view{(void)view;return CGPointMake(self.testX,0);}
+@end
 @interface SnapshotApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong)UIWindow *window;
 @end
@@ -72,14 +83,14 @@ static void finishSnapshotOpening(Beat4AudioUnit *unit,NSMutableData *challenge,
   AudioComponentDescription desc={kAudioUnitType_MusicDevice,'bt04','B4MT',0,0};
   Beat4AudioUnit *unit=(Beat4AudioUnit*)[vc createAudioUnitWithComponentDescription:desc error:&error];
   assert(unit && !error);
-  __block BOOL moving=NO, musicalReady=NO;__block double beat=0,hostBPM=128;
+  __block BOOL moving=NO, musicalReady=NO, transportReady=YES;__block double beat=0,hostBPM=128;
   unit.musicalContextBlock=^BOOL(double *tempo,double *num,NSInteger *den,double *position,NSInteger *offset,double *downbeat){
    if(tempo)*tempo=hostBPM;if(num)*num=4;if(den)*den=4;if(position)*position=beat;
    if(offset)*offset=0;if(downbeat)*downbeat=std::floor(beat/4)*4;return musicalReady;
   };
   unit.transportStateBlock=^BOOL(AUHostTransportStateFlags *flags,double *sample,double *start,double *end){
    if(flags)*flags=moving?AUHostTransportStateMoving:(AUHostTransportStateFlags)0;
-   if(sample)*sample=beat*48000*60/128;if(start)*start=0;if(end)*end=0;return YES;
+   if(sample)*sample=beat*48000*60/128;if(start)*start=0;if(end)*end=0;return transportReady;
   };
   NSMutableArray *messages=[NSMutableArray new],*relayMessages=[NSMutableArray new],*ledMessages=[NSMutableArray new],*songStates=[NSMutableArray new];
   NSMutableData *openingChallengeBytes=[NSMutableData data];
@@ -732,6 +743,80 @@ static void finishSnapshotOpening(Beat4AudioUnit *unit,NSMutableData *challenge,
   beat=8;tick();
   assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==-1);
   assert(messages.count>beforeRepeat && [messages[beforeRepeat][@"bytes"] isEqual:(@[@207,@7])]);
+  // GOLDEN residual assertions; synthetic fixture, no production data.
+  moving=NO;beat=0;hostBPM=128;musicalReady=YES;transportReady=YES;tick();
+  NSMutableArray *residualSongs=[NSMutableArray new];
+  for(int n=0;n<28;++n)[residualSongs addObject:@{@"song":@(n+1),@"name":[NSString stringWithFormat:@"TEST %d",n],@"bpm":@(128+n%8),@"sub":@"Ré min",@"rack":@"A1",@"floor":@0,@"steps":@16,@"queue":@0,@"rampBars":@(4+n%3),@"rampEnabled":@(n!=1),@"relayEnabled":@NO,@"relayBars":@1,@"relayFadeBars":@1}];
+  NSMutableDictionary *residualState=[unit.fullStateForDocument mutableCopy];
+  residualState[@"BEAT4ConfigurationJSON"]=[NSJSONSerialization dataWithJSONObject:@{@"format":@"BEAT4_CONFIG",@"version":@2,@"songs":residualSongs,@"set":@{@"slots":@[[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null],[NSNull null]],@"on":@NO}} options:0 error:&error];
+  assert(residualState[@"BEAT4ConfigurationJSON"]&&!error);
+  residualState[@"BEAT4ConfigurationMode"]=@"replace";
+  residualState[@"BEAT4LastActiveSong"]=@0;
+  residualState[@"BEAT4FloorSessionID"]=NSUUID.UUID.UUIDString;
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=residualState;completeOpening();
+  NSDictionary *beforeSongs=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"];assert(beforeSongs.count==28&&!error);
+  [unit selectProgram:60];tick();assert(unit.currentProgram==60);
+  assert([[unit songForProgram:60][@"bpm"] intValue]==0&&[[unit songForProgram:60][@"sub"] intValue]==-1);
+  [unit saveSongTitle:@"EDITED" program:0];
+  NSDictionary *afterSongs=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"];
+  assert(afterSongs.count==28&&[afterSongs[@"0"][@"title"] isEqual:@"EDITED"]);
+  for(int n=1;n<28;++n){NSString *k=[NSString stringWithFormat:@"%d",n];assert([beforeSongs[k] isEqual:afterSongs[k]]);}
+  NSDictionary *savedEdit=unit.fullStateForDocument;
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=savedEdit;completeOpening();
+  NSDictionary *reopenedSongs=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"];
+  assert([afterSongs isEqual:reopenedSongs]);fprintf(stderr,"PASS SON-003 27 untouched SONGS, empty PC and full state reload\n");
+  assert([[unit rampForProgram:1][@"bars"] intValue]==5&&![[unit rampForProgram:1][@"enabled"] boolValue]);
+  [unit saveSongTitle:@"NEW SONG" program:28];
+  assert([[unit rampForProgram:28][@"bars"] intValue]==4&&[[unit rampForProgram:28][@"enabled"] boolValue]);
+  NSDictionary *newSongState=unit.fullStateForDocument;
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=newSongState;completeOpening();
+  assert([[unit rampForProgram:28][@"bars"] intValue]==4&&[[unit rampForProgram:28][@"enabled"] boolValue]);
+  assert([[unit rampForProgram:1][@"bars"] intValue]==5&&![[unit rampForProgram:1][@"enabled"] boolValue]);
+  fprintf(stderr,"PASS BPM-008 new named SONG ON/4 BAR, explicit OFF neighbor and reload\n");
+  NSDictionary *floorBefore=unit.fullStateForDocument;
+  [unit saveKoalaValue:@2 key:@"floor" program:0];
+  [unit saveKoalaValue:@4 key:@"floor" program:1];
+  [unit selectProgram:0];tick();assert([[unit currentSong][@"floor"] intValue]==2);
+  [unit selectProgram:1];tick();assert([[unit currentSong][@"floor"] intValue]==4);
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=floorBefore;completeOpening();
+  assert([[unit songForProgram:0][@"floor"] intValue]==2&&[[unit songForProgram:1][@"floor"] intValue]==4&&[[unit songForProgram:2][@"floor"] intValue]==0);
+  fprintf(stderr,"PASS FLR-001 two independent SONG floors, stale same-lineage archive reopen\n");
+  [unit selectProgram:0];tick();[unit setEnabled:NO];tick();
+  moving=YES;beat=4;tick();[vc updateDisplay:nil];assert(unit.currentProgram==0);
+  NSUInteger beforeDrag=messages.count;GoldenTestPan *pan=[GoldenTestPan new];
+  pan.testState=UIGestureRecognizerStateBegan;pan.testX=0;[vc dragBPM:pan];
+  pan.testState=UIGestureRecognizerStateChanged;pan.testX=36;[vc dragBPM:pan];
+  pan.testState=UIGestureRecognizerStateEnded;[vc dragBPM:pan];tick();
+  assert(messages.count==beforeDrag&&[[unit transportSnapshot][@"bpm"] intValue]==128);
+  assert([[unit songForProgram:0][@"bpm"] intValue]==137);
+  auto dragExport=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error);
+  assert([dragExport[@"songs"][@"0"][@"bpm"] intValue]==137);
+  fprintf(stderr,"PASS BPM-001 actual UI pan in PLAY, memory/export only, no tempo order\n");
+  [unit previewRamp:1 enabled:YES program:0 apply:YES];[unit saveRampForProgram:0];tick();
+  beat+=2;tick();assert([messages.lastObject[@"bytes"][0] intValue]==0xEE);
+  auto rampExport=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"];
+  // Host follows the last observed partial tempo; STOP then PLAY must not replay.
+  hostBPM=128+(137-128)*.6875;moving=NO;tick();NSUInteger stopped=messages.count;
+  moving=YES;beat+=1;tick();beat+=1;tick();
+  for(NSUInteger i=stopped;i<messages.count;++i)assert([messages[i][@"bytes"][0] intValue]!=0xEE);
+  assert([rampExport isEqual:beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"]]);
+  fprintf(stderr,"PASS BPM-004 mid-ramp STOP/PLAY preserves export without replay\n");
+  // Exercise native WAV import and document-state storage on synthetic PCM.
+  NSMutableData *waveData=[NSMutableData data];uint32_t count=4410;
+  auto bytes16=[&](uint16_t x){uint8_t b[]={uint8_t(x),uint8_t(x>>8)};[waveData appendBytes:b length:2];};
+  auto bytes32=[&](uint32_t x){uint8_t b[]={uint8_t(x),uint8_t(x>>8),uint8_t(x>>16),uint8_t(x>>24)};[waveData appendBytes:b length:4];};
+  [waveData appendBytes:"RIFF" length:4];bytes32(36+2*count);[waveData appendBytes:"WAVEfmt " length:8];bytes32(16);bytes16(1);bytes16(1);bytes32(44100);bytes32(88200);bytes16(2);bytes16(16);[waveData appendBytes:"data" length:4];bytes32(2*count);
+  for(unsigned i=0;i<count;++i)bytes16(uint16_t(int16_t(12000*sin(2*3.141592653589793*73.416*i/44100.))));
+  NSURL *wavURL=[[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:@"golden-residual-test.wav"];
+  assert([waveData writeToURL:wavURL atomically:YES]&&[unit loadKickWAV:wavURL]);
+  auto kickState=unit.fullStateForDocument;assert([kickState[@"BEAT4KickWAV"] isEqual:waveData]);
+  assert([NSFileManager.defaultManager removeItemAtURL:wavURL error:&error]);assert(![unit loadKickWAV:wavURL]&&[unit.fullStateForDocument[@"BEAT4KickWAV"] isEqual:waveData]);
+  assert([[@"INVALID" dataUsingEncoding:NSUTF8StringEncoding] writeToURL:wavURL atomically:YES]);assert(![unit loadKickWAV:wavURL]&&[unit.fullStateForDocument[@"BEAT4KickWAV"] isEqual:waveData]);
+  [NSFileManager.defaultManager removeItemAtURL:wavURL error:nil];
+  moving=NO;tick();[openingChallengeBytes setLength:0];unit.fullStateForDocument=kickState;completeOpening();
+  assert([unit.fullStateForDocument[@"BEAT4KickWAV"] isEqual:waveData]);[unit resetKickWAV];assert(!unit.fullStateForDocument[@"BEAT4KickWAV"]);
+  fprintf(stderr,"PASS KIK-002 native WAV import, missing/invalid file retention, reopen without file, reset\n");
+  fprintf(stderr,"PASS GOLDEN residual native scenarios\n");
   [@"PASS: 12 native UIKit renders, ACTIVE/SELECTED, grid colors, AUv3 MIDI anti-echo and Pitch Bend tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
   assert(!error);[unit deallocateRenderResources];
  } @catch(NSException *exception){
