@@ -14,6 +14,7 @@
 #import "Beat4PresetTimeline.hpp"
 #import "Beat4PresetBridge.hpp"
 #import "Beat4PresetSeed.hpp"
+#import "Beat4OpeningCoordinator.hpp"
 #include <cstdlib>
 #import "Beat4Set.hpp"
 #import "Beat4Journal.hpp"
@@ -88,6 +89,8 @@ struct State {
     std::atomic<bool> loadAcid{true};
     std::atomic<int> openingSavedPC{-1};
     beat4::PresetBridge presetBridge; // render queues, disk worker separate
+    std::atomic<uint64_t> openingEpoch{0}; // published after worker binding
+    beat4::OpeningCoordinator opening; // render owner only
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
     int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
@@ -383,12 +386,14 @@ Snapshot load(const State& s) noexcept {
                         (void)beat4::provisionPresetStore(store,static_cast<const uint8_t*>(data.bytes),data.length);
                     }
                     _state->presetBridge.bind(dir.fileSystemRepresentation,_presetLineageID.UTF8String,epoch);
+                    _state->openingEpoch.store(beat4::packOpeningEpoch(epoch),std::memory_order_release);
                     return;
                 }
             }
         }
         // Unmigrated legacy documents remain untouched. No implicit seed.
         _state->presetBridge.bind("","",epoch);
+        _state->openingEpoch.store(beat4::packOpeningEpoch(epoch),std::memory_order_release);
     }
 }
 - (NSString*)floorSessionKey {
@@ -549,6 +554,17 @@ Snapshot load(const State& s) noexcept {
             std::isfinite(barStart) && std::isfinite(tempo) && tempo>0 && beatsPerBar>0 && denominator>0;
         const double barLength=beatsPerBar*4.0/denominator;
         const beat4::HostPosition position{positionOK,moving,beat,barStart,barLength,tempo};
+        if(s->opening.bind(s->openingEpoch.load(std::memory_order_acquire),s->gestureClock)){
+            // Full-state binding only: never publish an old SONG or queued START.
+            s->loadAcid.store(true);s->set.stop();s->engine.active=-1;
+            s->transportPulse=beat4::TransportPulse{};s->transportPulse.observe(transportOK,moving);
+            s->relayDelivery.invalidate();s->relayClock.start(-1,beat,false);
+            s->relayLastSettings=~uint32_t(0);s->presetRelayExpected=false;s->presetTimeline.reset();
+            s->presetActiveSent=-2;s->presetQueuedSent=-2;s->presetStateSentAt=-1;
+            s->presetFrameSent.fill(0);s->presetFrameSentAt=-1;
+            s->koalaAtomicPC=-2;s->koalaAtomicSentAt=-1;s->koalaProgram=-2;s->koalaSentAt=-1;
+        }
+        const bool openingAtEntry=s->opening.pending();
         for(int i=0;i<64;++i){
             s->memories.bpm[i]=s->tempos[i].load();
             s->memories.queue[i]=s->queues[i].load();
@@ -634,6 +650,11 @@ Snapshot load(const State& s) noexcept {
             return true;
         };
         auto playGesture=[&](bool longPress){
+            if(openingAtEntry||s->opening.pending()){
+                // No replay of early PLAY; an explicit STOP stays available.
+                if(moving||s->transportPulse.awaitingTarget()==1){s->set.stop();s->transportPulse.receive(0xFC);}
+                return;
+            }
             if(!s->set.on){s->transportPulse.request(moving);return;}
             if(longPress){if(moving||s->transportPulse.awaitingTarget()==1){s->set.stop();s->transportPulse.receive(0xFC);}return;}
             if(!moving){s->transportPulse.receive(0xFA);return;}
@@ -656,6 +677,7 @@ Snapshot load(const State& s) noexcept {
             // B4J request is consumed before legacy MIDI. No disk IO, lock
             // or allocation in the render callback; a lost ACK is retried
             // with the identical operation ID by the paired M2.
+            if(s->opening.consume(e->MIDI.data,e->MIDI.length,s->gestureClock))continue;
             if(s->presetBridge.receive(e->MIDI.data,e->MIDI.length))continue;
             beat4::LocalPresetStatus localStatus{};
             if(beat4::decodeLocalPresetStatus(e->MIDI.data,e->MIDI.length,localStatus)){
@@ -708,7 +730,7 @@ Snapshot load(const State& s) noexcept {
                     if(status==0xFC)s->receivedStop.fetch_add(1);else s->receivedStart.fetch_add(1);
                     s->journal.write(8,status,0,beat);
                 }
-                s->transportPulse.receive(e->MIDI.data[0]);
+                if(!openingAtEntry||status==0xFC)s->transportPulse.receive(status);
                 continue;
             }
             if(e->MIDI.length==3){
@@ -760,6 +782,7 @@ Snapshot load(const State& s) noexcept {
             }
             int raw=-1;
             if(e->MIDI.length>=2 && beat4::isCircuitProgramChange(e->MIDI.data[0],e->MIDI.data[1],raw)){
+                if(openingAtEntry)continue;
                 s->journal.write(1,raw,0,beat);
                 // In1 retains Circuit's existing confirmation protocol. In2 is
                 // for independent controllers requesting a quantized recall.
@@ -774,7 +797,8 @@ Snapshot load(const State& s) noexcept {
             }
         }
         previousActive=s->engine.active;
-        const int local=s->localPC.exchange(-1);
+        const int requestedLocal=s->localPC.exchange(-1);
+        const int local=openingAtEntry?-1:requestedLocal;
         if(local>=0){s->loadAcid.store(false);s->journal.write(2,local,1,beat);}
         if(local>=0)apply(s->set.request(local,beat4::RequestOrigin::Page,-1,position,s->memories));
         // Preserve FIFO order, including RESET followed by PLAY in one buffer.
@@ -787,13 +811,15 @@ Snapshot load(const State& s) noexcept {
             if(command.kind==1)s->set.enable(command.value!=0,position);
             else if(command.kind==2)s->set.assign(command.index,command.value);
             else if(command.kind==3){
-                if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0)s->loadAcid.store(false);
-                apply(s->set.pad(command.index,position,s->memories));
+                if(!openingAtEntry){
+                    if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0)s->loadAcid.store(false);
+                    apply(s->set.pad(command.index,position,s->memories));
+                }
             }
             else if(command.kind==4)playGesture(command.value!=0);
-            else if(command.kind==5){apply(s->set.advance(position,s->memories));s->set.reset();}
+            else if(command.kind==5){if(!openingAtEntry)apply(s->set.advance(position,s->memories));s->set.reset();}
             else if(command.kind==6){
-                apply(s->set.advance(position,s->memories));
+                if(!openingAtEntry)apply(s->set.advance(position,s->memories));
                 s->set.configure(command.slots,(command.value&1)!=0,command.index,(command.value&2)!=0);
                 appliedConfiguration=command.serial;
             }
@@ -809,18 +835,23 @@ Snapshot load(const State& s) noexcept {
             r=(r+1)%s->commands.size();
         }
         s->readCommand.store(r,std::memory_order_release);
-        // C09C.1: selection policy only; bank-ready handshake remains a
-        // prerequisite for the paired persistence delivery.
-        if(position.valid&&!moving&&midiOut&&s->loadAcid.exchange(false)){
+        // C09: challenge, software restoration proofs and final durable VERIFY.
+        // B4O does not attest physical AUM/Circuit state; that remains recipe evidence.
+        s->opening.poll(s->gestureClock,[&](const auto& b){return midiOut&&midiOut(sampleTime,4,b.size(),b.data())==noErr;},
+            [&](const auto& r){const auto b=beat4::presetRequestMessage(r);return s->presetBridge.receive(b.data(),b.size());});
+        if(s->opening.tryOpen(s->gestureClock,position.valid,moving,midiOut!=nil,[&](){
             const auto opening=s->set.openStopped(s->openingSavedPC.load(),position,s->memories);
-            if(!apply(opening))s->loadAcid.store(true);
-        }
-        apply(s->set.advance(position,s->memories));
-        s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
+            using Result=beat4::OpeningGate::ApplyResult;
+            if(opening.activated<0)return Result::NoActivation;
+            // apply may have emitted a PC before a later tempo failure. Never retry that blindly.
+            return apply(opening)?Result::Committed:Result::Uncertain;
+        }))s->loadAcid.store(false);
+        if(!s->opening.pending())apply(s->set.advance(position,s->memories));
+        if(!s->opening.pending())s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
         s->relayCanceled.store(s->relayDelivery.canceled);s->relayDropped.store(s->relayDelivery.dropped);
         const int relayPC=s->relayClock.active;
         const uint32_t relayWord=relayPC>=0?s->relaySettings[relayPC].load():0;
-        if(midiOut&&!s->relayDelivery.pending()&&(relayWord!=s->relayLastSettings||moving!=s->relayLastMoving||position.valid!=s->relayLastValid||
+        if(!s->opening.pending()&&midiOut&&!s->relayDelivery.pending()&&(relayWord!=s->relayLastSettings||moving!=s->relayLastMoving||position.valid!=s->relayLastValid||
            s->relayClock.origin!=s->relayLastOrigin||beat<s->relayLastBeat||beat>=s->relayLastBeat+1)){
             if(sendRelay(s->relayClock.snapshot(beat4::unpackRelaySettings(relayWord),position))){
                 s->relayLastSettings=relayWord;s->relayLastMoving=moving;s->relayLastValid=position.valid;
@@ -839,7 +870,7 @@ Snapshot load(const State& s) noexcept {
             s->presetTimeline.cancelQueue();
         }
 
-        if(midiOut && presetActive>=0 && (presetActive!=s->presetActiveSent || presetQueued!=s->presetQueuedSent ||
+        if(!s->opening.pending()&&midiOut && presetActive>=0 && (presetActive!=s->presetActiveSent || presetQueued!=s->presetQueuedSent ||
                        s->gestureClock-s->presetStateSentAt>=1)){
             // Private cable 4 carries both PCH indices atomically. 127 means absent.
             const uint8_t songState[3]={0xEF, static_cast<uint8_t>(presetActive),
@@ -866,7 +897,7 @@ Snapshot load(const State& s) noexcept {
         // M2 consumes a terminal status only on an authoritative state frame.
         // Refresh at 20 ms while waiting at the expected terminal point.
         const double frameHeartbeat=expectsRelay&&progress==16382?.02:1.;
-        if(midiOut&&(!s->relayDelivery.pending()||!moving||!position.valid)&&
+        if(!s->opening.pending()&&midiOut&&(!s->relayDelivery.pending()||!moving||!position.valid)&&
             (frameChanged||s->gestureClock-s->presetFrameSentAt>=frameHeartbeat)&&
             (immediate||s->gestureClock-s->presetFrameSentAt>=.01)){
             auto outgoing=frame;outgoing.sequence=(++s->presetFrameSequence)&0x0fffffffu;
@@ -875,7 +906,7 @@ Snapshot load(const State& s) noexcept {
                 s->presetFrameSent=content;s->presetFrameSentAt=s->gestureClock;
             }
         }
-        if(midiOut && presetActive==s->presetActiveSent && presetQueued==s->presetQueuedSent &&
+        if(!s->opening.pending()&&midiOut && presetActive==s->presetActiveSent && presetQueued==s->presetQueuedSent &&
            (progress!=s->presetProgressSent || s->presetProgressSentAt<s->presetStateSentAt) &&
            (immediate || s->gestureClock-s->presetProgressSentAt>=.01)){
             const unsigned encoded=progress<0?16383u:static_cast<unsigned>(progress);
@@ -941,7 +972,7 @@ Snapshot load(const State& s) noexcept {
         }
         s->awaitingTransport.store(s->transportPulse.awaitingTarget());
         if(moving && !s->moving.load())s->localStop.store(0);
-        const bool canPlay=moving && musicalOK && sampleRate>0 && std::isfinite(beat) &&
+        const bool canPlay=!s->opening.pending()&&moving && musicalOK && sampleRate>0 && std::isfinite(beat) &&
                 std::isfinite(tempo) && tempo>0 && beatsPerBar==4 && denominator==4;
         const bool on=s->kickEnabled.load(std::memory_order_relaxed);
         const double level=static_cast<double>(s->kickLevel.load(std::memory_order_relaxed));
@@ -998,7 +1029,7 @@ Snapshot load(const State& s) noexcept {
             s->kickSidechain.reset();
             duck=0;
         }
-        if(midiOut){
+        if(!s->opening.pending()&&midiOut){
             const int pc=s->engine.active;
             const int word=pc>=0&&pc<64?s->koalaSettings[pc].load():12;
             const int steps=pc>=0&&pc<64?s->cycleSteps[pc].load():16;
@@ -1034,6 +1065,7 @@ Snapshot load(const State& s) noexcept {
         if(midiOut){
             beat4::PresetReply reply{};
             for(int i=0;i<4&&s->presetBridge.peekReply(reply);++i){
+                if(s->opening.consumeReply(reply)){s->presetBridge.popReply();continue;}
                 const auto bytes=beat4::presetReplyMessage(reply);
                 if(midiOut(sampleTime,4,bytes.size(),bytes.data())!=noErr)break;
                 s->presetBridge.popReply();

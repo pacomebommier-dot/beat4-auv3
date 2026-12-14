@@ -24,3 +24,6 @@ done
 
 "$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_preset_seed.cpp" -o "$TMP/test_preset_seed"
 "$TMP/test_preset_seed"
+
+"$CXX" "${FLAGS[@]}" -pthread "$ROOT/Tests/test_opening_coordinator.cpp" -o "$TMP/test_opening_coordinator"
+"$TMP/test_opening_coordinator"
