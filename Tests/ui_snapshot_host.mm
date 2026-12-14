@@ -9,7 +9,50 @@
 #include <cmath>
 #include "../Beat4AU/Beat4Songs.hpp"
 #include "../Beat4AU/Beat4Relay.hpp"
+#include "../Beat4AU/Beat4OpeningGate.hpp"
+#include "../Beat4AU/Beat4PresetSeed.hpp"
 #import <QuartzCore/QuartzCore.h>
+
+// Test-only, explicitly empty lineage. Never use a user's seed or bypass the
+// production gate. Actual VERIFY is handled by the AU's storage worker.
+static void provisionSnapshotLineage(Beat4AudioUnit *unit,NSDictionary *state){
+ NSMutableDictionary *fixture=[state mutableCopy];
+ if(!fixture[@"BEAT4PresetLineageID"]){
+  fixture[@"BEAT4PresetLineageID"]=NSUUID.UUID.UUIDString;
+  std::array<uint8_t,beat4::presetSeedSize> seed{};
+  std::memcpy(seed.data(),"B4SEED01",8);
+  for(size_t i=0;i<beat4::presetSlotCount;++i)
+   for(size_t j=0;j<16;++j)seed[8+i*33+1+j*2]=1;
+  fixture[@"BEAT4PresetMigrationSeed"]=[NSData dataWithBytes:seed.data() length:seed.size()];
+ }
+ unit.fullStateForDocument=fixture;
+}
+static bool captureOpening(uint8_t cable,NSInteger length,const uint8_t *bytes,NSMutableData *challenge){
+ if(cable!=4||length!=40||bytes[0]!=0xf0||bytes[1]!=0x7d||bytes[2]!='B'||bytes[3]!='4'||bytes[4]!='O'||bytes[5]!=2||bytes[6]!=3||bytes[39]!=0xf7)return false;
+ [challenge setData:[NSData dataWithBytes:bytes length:40]];
+ return true;
+}
+static void finishSnapshotOpening(Beat4AudioUnit *unit,NSMutableData *challenge,void (^render)(const AURenderEvent*)){
+ render(nullptr);
+ assert(unit.currentProgram<0); // before any simulated participant proof
+ for(int i=0;i<1000&&unit.currentProgram<0;++i){
+  if(challenge.length==40){
+   NSData *frame=[challenge copy];const auto* bytes=static_cast<const uint8_t*>(frame.bytes);
+   beat4::PresetEpoch epoch{};beat4::OpeningToken token{};
+   std::copy(bytes+8,bytes+16,epoch.begin());std::copy(bytes+16,bytes+32,token.begin());
+   for(int role=0;role<3&&unit.currentProgram<0;++role){
+    const auto proof=beat4::openingProofMessage({epoch,token,beat4::OpeningRole(role),1,0,role!=0});
+    alignas(AURenderEvent) uint8_t storage[sizeof(AURenderEvent)+40]{};
+    auto *event=new (storage) AURenderEvent{};
+    event->MIDI.eventType=AURenderEventMIDISysEx;event->MIDI.length=proof.size();
+    std::memcpy(reinterpret_cast<uint8_t*>(event)+offsetof(AUMIDIEvent,data),proof.data(),proof.size());
+    render(event);
+   }
+  }else render(nullptr);
+  [NSThread sleepForTimeInterval:.002];
+ }
+ assert(unit.currentProgram>=0);
+}
 
 @interface Beat4ViewController (SnapshotTest)
 - (void)updateDisplay:(CADisplayLink *)link;
@@ -39,7 +82,9 @@
    if(sample)*sample=beat*48000*60/128;if(start)*start=0;if(end)*end=0;return YES;
   };
   NSMutableArray *messages=[NSMutableArray new],*relayMessages=[NSMutableArray new],*ledMessages=[NSMutableArray new],*songStates=[NSMutableArray new];
+  NSMutableData *openingChallengeBytes=[NSMutableData data];
   unit.MIDIOutputEventBlock=^OSStatus(AUEventSampleTime time,uint8_t cable,NSInteger length,const uint8_t *bytes){
+   if(captureOpening(cable,length,bytes,openingChallengeBytes))return noErr;
    NSMutableArray *data=[NSMutableArray new];for(NSInteger i=0;i<length;++i)[data addObject:@(bytes[i])];
    if(cable==4 && bytes[0]!=0xEF)return noErr;
    [(cable==4?songStates:cable==3?ledMessages:cable==2?relayMessages:messages) addObject:@{@"sample":@(time),@"cable":@(cable),@"bytes":data}];
@@ -59,9 +104,13 @@
   assert([[unit songForProgram:17][@"bpm"] intValue]==128);
   assert([unit.setSnapshot[@"cursor"] intValue]==9);
   assert([unit.setSnapshot[@"slots"][2] intValue]==49);
-  tick();assert(songStates.count==0);
+  provisionSnapshotLineage(unit,unit.fullStateForDocument);
+  tick();assert(songStates.count==0&&unit.currentProgram<0);
   musicalReady=YES;
-  tick();assert(unit.currentProgram==0);
+  void (^completeOpening)(void)=^{
+   finishSnapshotOpening(unit,openingChallengeBytes,^(const AURenderEvent* e){input=e;tick();input=nullptr;});
+  };
+  completeOpening();assert(unit.currentProgram==0);
   assert(songStates.count==1 && [songStates.firstObject[@"bytes"] isEqual:(@[@239,@0,@127])]);
   assert(messages.count>=1 && [messages[0][@"bytes"] isEqual:(@[@207,@0])]);
   self.window=[[UIWindow alloc]initWithFrame:CGRectMake(0,0,1024,768)];self.window.rootViewController=vc;
@@ -83,17 +132,18 @@
   NSDictionary *initialState=unit.fullStateForDocument;
   NSMutableDictionary *floorSession=[initialState mutableCopy];
   floorSession[@"BEAT4FloorSessionID"]=@"snapshot-floor-session";
-  unit.fullStateForDocument=floorSession;
-  tick();
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=floorSession;
+  completeOpening();
   [unit saveKoalaValue:@3 key:@"floor" program:0];
   assert([[unit songForProgram:0][@"floor"] intValue]==3);
-  unit.fullStateForDocument=floorSession;
-  tick();
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=floorSession;
+  completeOpening();
   assert([[unit songForProgram:0][@"floor"] intValue]==3);
 
   NSMutableDictionary *emptyState=[unit.fullStateForDocument mutableCopy];
   emptyState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
-  unit.fullStateForDocument=emptyState;
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=emptyState;
+  completeOpening();
   [messages removeAllObjects];[relayMessages removeAllObjects];
   [unit selectProgram:7];tick();assert(unit.currentProgram==7 && messages.count==1);
   assert([songStates.lastObject[@"bytes"] isEqual:(@[@239,@7,@127])]);
@@ -439,11 +489,13 @@
   assert(![unit.setSnapshot[@"on"] boolValue] && [unit.transportSnapshot[@"selectedPC"] intValue]==0);
   beat=20;tick();assert(unit.currentProgram==0);
 
-  // SET ON starts the existing patch without a tempo or program command.
+  // SET-009: with an active SONG outside SET, load cursor PC/BPM before START.
   moving=NO;tick();[unit assignSetPosition:0 program:1];[unit setEnabled:YES];tick();
+  NSUInteger beforeStoppedSetPlay=messages.count;
   // Accessible activation has no preceding TouchDown and still requests short PLAY.
   UIButton *playControl=[vc valueForKey:@"playButton"];
   [playControl sendActionsForControlEvents:UIControlEventTouchUpInside];tick();
+  assert(unit.currentProgram==1 && [messages[beforeStoppedSetPlay][@"bytes"] isEqual:(@[@207,@1])]);
   assert([messages.lastObject[@"bytes"] isEqual:playPress]);
   // Long STOP must override a START not yet acknowledged by the host.
   setBefore=messages.count;[unit requestPlayGestureLong:YES];tick();tick();tick();
@@ -493,7 +545,7 @@
   Beat4AudioUnit *bankRestored=[[Beat4AudioUnit alloc]initWithComponentDescription:desc options:0 error:&error];
   NSData *extra=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[{\"song\":61,\"name\":\"ONLY_LOCAL\"}]}" dataUsingEncoding:NSUTF8StringEncoding];
   assert([bankRestored importConfigurationData:extra error:&error]);
-  bankRestored.fullStateForDocument=portable;
+  provisionSnapshotLineage(bankRestored,portable);
   assert(![[bankRestored songForProgram:60][@"title"] isEqual:@"ONLY_LOCAL"]);
   assert([bankRestored.setSnapshot[@"on"] boolValue]);
   assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&[bankRestored.setSnapshot[@"slots"][2] intValue]==63);
@@ -513,10 +565,12 @@
   bankRestored.transportStateBlock=unit.transportStateBlock;
   assert([bankRestored allocateRenderResourcesAndReturnError:&error]);
   AUInternalRenderBlock bankRender=bankRestored.internalRenderBlock;
-  float bankSamples[256]={};AudioBufferList bankBuffers{};bankBuffers.mNumberBuffers=1;bankBuffers.mBuffers[0]={2,sizeof(bankSamples),bankSamples};
-  AudioTimeStamp bankStamp{};bankStamp.mFlags=kAudioTimeStampSampleTimeValid;OSStatus bankStatus=0;
-  AudioUnitRenderActionFlags bankFlags=0;
-  bankStatus=bankRender(&bankFlags,&bankStamp,128,0,&bankBuffers,nullptr,nil);assert(bankStatus==noErr);
+  [openingChallengeBytes setLength:0];
+  finishSnapshotOpening(bankRestored,openingChallengeBytes,^(const AURenderEvent* e){
+   float samples[256]={};AudioBufferList b{};b.mNumberBuffers=1;b.mBuffers[0]={2,sizeof(samples),samples};
+   AudioTimeStamp stamp{};stamp.mFlags=kAudioTimeStampSampleTimeValid;AudioUnitRenderActionFlags flags=0;
+   assert(bankRender(&flags,&stamp,128,0,&b,e,nil)==noErr);
+  });
   assert(messages.count>midiBefore&&bankRestored.currentProgram==0&&[bankRestored.transportSnapshot[@"selectedPC"] intValue]==-1);
   assert([messages[midiBefore][@"bytes"] isEqual:(@[@207,@0])]);
   assert([bankRestored.setSnapshot[@"cursor"] intValue]==0&&[bankRestored.setSnapshot[@"on"] boolValue]);
@@ -621,13 +675,19 @@
   moving=NO;beat=0;hostBPM=120;
   deliveryUnit.musicalContextBlock=unit.musicalContextBlock;deliveryUnit.transportStateBlock=unit.transportStateBlock;
   __block int failTransitions=0;NSMutableArray<NSData*> *attempts=[NSMutableArray new];
+  NSMutableData *deliveryChallenge=[NSMutableData data];
+  NSMutableDictionary *deliveryState=[deliveryUnit.fullStateForDocument mutableCopy];
+  deliveryState[@"BEAT4ConfigurationJSON"]=[@"{\"format\":\"BEAT4_CONFIG\",\"version\":1,\"songs\":[],\"set\":{\"slots\":[null,null,null,null,null,null,null,null,null,null]}}" dataUsingEncoding:NSUTF8StringEncoding];
+  deliveryState[@"BEAT4LastActiveSong"]=@0;
+  provisionSnapshotLineage(deliveryUnit,deliveryState);
   deliveryUnit.MIDIOutputEventBlock=^OSStatus(AUEventSampleTime t,uint8_t cable,NSInteger length,const uint8_t *bytes){
-   (void)t;if(cable==2&&length==67&&bytes[6]>=2){[attempts addObject:[NSData dataWithBytes:bytes length:length]];if(bytes[6]==2&&failTransitions>0){--failTransitions;return -1;}}return noErr;
+   (void)t;if(captureOpening(cable,length,bytes,deliveryChallenge))return noErr;if(cable==2&&length==67&&bytes[6]>=2){[attempts addObject:[NSData dataWithBytes:bytes length:length]];if(bytes[6]==2&&failTransitions>0){--failTransitions;return -1;}}return noErr;
   };
   assert([deliveryUnit allocateRenderResourcesAndReturnError:&error]);auto deliveryRender=deliveryUnit.internalRenderBlock;
   __block const AURenderEvent *deliveryInput=nullptr;
   void (^deliveryTick)(void)=^{float samples[256]={};AudioBufferList b{};b.mNumberBuffers=1;b.mBuffers[0]={2,sizeof(samples),samples};AudioTimeStamp t{};t.mFlags=kAudioTimeStampSampleTimeValid;t.mSampleTime=beat*24000;AudioUnitRenderActionFlags f=0;assert(deliveryRender(&f,&t,128,0,&b,deliveryInput,nil)==noErr);};
-  [deliveryUnit selectProgram:0];deliveryTick();[deliveryUnit saveSongTitle:@"DELIVERY OLD"];[deliveryUnit saveRelayEnabled:YES bars:5 fade:2 program:0];
+  finishSnapshotOpening(deliveryUnit,deliveryChallenge,^(const AURenderEvent* e){deliveryInput=e;deliveryTick();deliveryInput=nullptr;});
+  assert(deliveryUnit.currentProgram==0);[deliveryUnit saveSongTitle:@"DELIVERY OLD"];[deliveryUnit saveRelayEnabled:YES bars:5 fade:2 program:0];
   moving=YES;deliveryTick();beat=1;[deliveryUnit selectProgram:1];deliveryTick();failTransitions=1;beat=4;deliveryTick();
   assert(attempts.count==1&&[deliveryUnit.transportSnapshot[@"relayTransitions"] intValue]==0);
   beat=4.005;deliveryTick();assert(attempts.count==2&&[attempts[0] isEqual:attempts[1]]);

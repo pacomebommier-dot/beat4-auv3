@@ -40,7 +40,7 @@ int main(){
   assert(reanchor.on&&reanchor.cursor==2&&reanchor.activePosition==2);
   assert(reanchor.program.active==3&&reanchor.program.selected==-1);
   const auto next=reanchor.play(position,m);
-  assert(moving?reanchor.program.selected==7:next.activated==7);
+  assert(moving?reanchor.program.selected==7:(next.activated<0&&reanchor.program.active==3&&reanchor.cursor==2));
  }
  // Enabling SET keeps the playing position as the anchor even with a pending SONG.
  SetEngine pending;pending.assign(0,3);pending.assign(2,7);pending.assign(4,9);
@@ -54,6 +54,33 @@ int main(){
  SetEngine outside;outside.assign(3,6);outside.cursor=3;outside.program.active=19;
  outside.enable(true,playing);assert(outside.on&&outside.cursor==3&&outside.activePosition==-1);
 
+ // GOLDEN Q35-Q37: cursor occurrence, stopped resume and first running PLAY.
+ {
+  const HostPosition stopped{true,false,0,0,4,128};
+  SetEngine duplicate;duplicate.assign(1,3);duplicate.assign(4,3);duplicate.assign(7,7);
+  duplicate.program.active=3;duplicate.activePosition=1;duplicate.cursor=4;
+  duplicate.enable(true,stopped);assert(duplicate.cursor==4&&duplicate.activePosition==4);
+  auto action=duplicate.play(stopped,m);
+  assert(action.activated<0&&!action.sendPC&&action.tempo==0&&duplicate.cursor==4);
+  duplicate.cursor=7;action=duplicate.play(stopped,m);
+  assert(action.activated<0&&duplicate.cursor==1);
+  duplicate.program.active=19;duplicate.cursor=7;m.bpm[7]=135;
+  action=duplicate.play(stopped,m);
+  assert(action.activated==7&&action.sendPC&&action.tempo==135&&duplicate.cursor==7);
+  duplicate.program.active=19;duplicate.cursor=6;
+  action=duplicate.play(stopped,m);assert(action.activated==3&&duplicate.cursor==1);
+  SetEngine running;running.assign(1,3);running.assign(4,7);running.assign(7,9);
+  running.program.active=19;running.cursor=4;running.enable(true,playing);
+  assert(running.program.active==19&&running.program.selected<0&&running.cursor==4);
+  running.play(playing,m);assert(running.program.selected==7&&running.queuedPosition==4);
+  running.play(playing,m);assert(running.program.selected==9&&running.queuedPosition==7);
+  running.request(15,RequestOrigin::External,-1,playing,m);
+  running.play(playing,m);assert(running.program.selected==9&&running.queuedPosition==7);
+  SetEngine pendingOutside;pendingOutside.assign(1,3);pendingOutside.assign(4,7);pendingOutside.program.active=19;
+  pendingOutside.cursor=1;pendingOutside.enable(true,playing);
+  pendingOutside.request(15,RequestOrigin::External,-1,playing,m);
+  pendingOutside.play(playing,m);assert(pendingOutside.program.selected==3&&pendingOutside.queuedPosition==1);
+ }
  // An explicit PAGE repeat reloads the active song in SET OFF only.
  SetEngine page;page.program.active=3;
  page.request(6,RequestOrigin::Page,-1,playing,m);

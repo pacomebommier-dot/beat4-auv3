@@ -657,7 +657,12 @@ Snapshot load(const State& s) noexcept {
             }
             if(!s->set.on){s->transportPulse.request(moving);return;}
             if(longPress){if(moving||s->transportPulse.awaitingTarget()==1){s->set.stop();s->transportPulse.receive(0xFC);}return;}
-            if(!moving){s->transportPulse.receive(0xFA);return;}
+            if(!moving){
+                // SET-009: PC and stored BPM, if needed, precede START.
+                // Do not advance to NEXT or start on a failed output.
+                if(position.valid&&apply(s->set.resumeStopped(position,s->memories)))s->transportPulse.receive(0xFA);
+                return;
+            }
             apply(s->set.play(position,s->memories));
         };
         for(const AURenderEvent *e=events;e!=nullptr;e=e->head.next){
