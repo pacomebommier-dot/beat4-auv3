@@ -1,6 +1,7 @@
 #import "Beat4AudioUnit.h"
 #import <AVFoundation/AVFoundation.h>
 #import <mach/mach_time.h>
+#include "Beat4Producer.hpp"
 #import <atomic>
 #import <cmath>
 #import <memory>
@@ -76,6 +77,7 @@ struct KickSelection {
     }
 };
 struct State {
+    const uint64_t producer=mach_continuous_time();
     std::atomic<uint64_t> sequence{0}, tick{0}, callbacks{0}, revision{1};
     std::atomic<double> sampleRate{48000};
     std::atomic<int> localStop{0}, transportStatus{0};
@@ -697,7 +699,7 @@ Snapshot load(const State& s) noexcept {
                 continue;
             }
             beat4::KoalaFloorReturn floorReply{};
-            if(beat4::decodeKoalaFloor(e->MIDI.data,e->MIDI.length,floorReply)){
+            if(beat4::producerFloor(e->MIDI.data,e->MIDI.length,s->producer,floorReply)){
                 const int pc=s->engine.active;
                 if(pc>=0&&pc<64&&pc==s->koalaAtomicPC&&s->presetActivation==s->koalaAtomicActivation){
                     int word=s->koalaSettings[pc].load();
@@ -906,7 +908,7 @@ Snapshot load(const State& s) noexcept {
             (frameChanged||s->gestureClock-s->presetFrameSentAt>=frameHeartbeat)&&
             (immediate||s->gestureClock-s->presetFrameSentAt>=.01)){
             auto outgoing=frame;outgoing.sequence=(++s->presetFrameSequence)&0x0fffffffu;
-            const auto bytes=beat4::presetFrameMessage(outgoing);
+            const auto bytes=beat4::withProducer(beat4::presetFrameMessage(outgoing),s->producer);
             if(midiOut(sampleTime,4,bytes.size(),bytes.data())==noErr){
                 s->presetFrameSent=content;s->presetFrameSentAt=s->gestureClock;
             }
@@ -1041,7 +1043,7 @@ Snapshot load(const State& s) noexcept {
             const bool atomicChanged=pc!=s->koalaAtomicPC||word!=s->koalaAtomicWord||s->presetActivation!=s->koalaAtomicActivation;
             if(atomicChanged||s->gestureClock-s->koalaAtomicSentAt>=1){
                 const auto token=atomicChanged?(s->koalaToken+1)&0x0fffffffu:s->koalaToken;
-                const auto frame=beat4::koalaFrame(pc,word,token);
+                const auto frame=beat4::withProducer(beat4::koalaFrame(pc,word,token),s->producer);
                 if(midiOut(sampleTime,4,frame.size(),frame.data())==noErr){
                     s->koalaToken=token;s->koalaAtomicPC=pc;s->koalaAtomicWord=word;
                     s->koalaAtomicActivation=s->presetActivation;s->koalaAtomicSentAt=s->gestureClock;
