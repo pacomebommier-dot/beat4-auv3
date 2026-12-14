@@ -19,9 +19,13 @@ int main(){
  RelayClock clock;clock.start(0,0,true);auto packet=clock.transition(1,4,{true,5,2},h);
  assert(clock.active==1&&clock.origin==4&&packet.kind==2&&packet.previous==0&&packet.program==1);
  assert(packet.settings.enabled&&packet.settings.bars==5&&packet.settings.fade==2&&packet.origin==0);
+ packet.producer=0xfedcba9876543210ULL;
  auto midi=relayMessage(packet);assert(midi.length>50&&midi.bytes[0]==0xf0&&midi.bytes[1]==0x7d&&midi.bytes[midi.length-1]==0xf7);
  for(int i=1;i<midi.length-1;++i)assert(midi.bytes[i]<128);
  const auto decoded=decodeRelayMessage(midi);assert(decoded.kind==2&&decoded.previous==0&&decoded.program==1);
+ assert(midi.length==77&&midi.bytes[5]==3&&decoded.producer==packet.producer);
+ auto malformed=midi;malformed.bytes[66]=2;assert(decodeRelayMessage(malformed).kind==0);
+ malformed=midi;malformed.length=67;assert(decodeRelayMessage(malformed).kind==0);
  assert(decoded.effectiveBeat==4&&decoded.origin==0&&decoded.settings.bars==5&&decoded.settings.fade==2);
  h.moving=false;clock.observe(h);assert(!clock.phaseKnown);
  h.moving=true;h.beat=8;h.barStart=8;clock.observe(h);assert(clock.phaseKnown&&clock.origin==8);

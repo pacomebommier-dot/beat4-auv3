@@ -13,11 +13,12 @@ struct RelayPacket {
  int kind=1,program=-1,previous=-1;uint32_t serial=0;RelaySettings settings;
  bool valid=false,moving=false,phaseKnown=false;
  double beat=0,origin=0,effectiveBeat=0,barLength=4,bpm=0;
+ uint64_t producer=0;
 };
 struct RelayMIDI {std::array<uint8_t,80> bytes{};int length=0;};
 inline RelayMIDI relayMessage(const RelayPacket& p) noexcept {
  RelayMIDI m;auto put=[&](uint8_t b){m.bytes[m.length++]=b;};
- for(uint8_t b:{uint8_t(0xf0),uint8_t(0x7d),uint8_t('B'),uint8_t('4'),uint8_t('R'),uint8_t(2)})put(b);
+ for(uint8_t b:{uint8_t(0xf0),uint8_t(0x7d),uint8_t('B'),uint8_t('4'),uint8_t('R'),uint8_t(3)})put(b);
  put(uint8_t(p.kind));for(int i=0;i<4;++i)put((p.serial>>(7*i))&127);
  put(uint8_t(p.program+1));put(uint8_t(p.previous+1));
  put((p.valid?1:0)|(p.moving?2:0)|(p.phaseKnown?4:0)|(p.settings.enabled?8:0));
@@ -27,11 +28,13 @@ inline RelayMIDI relayMessage(const RelayPacket& p) noexcept {
   uint64_t bits=0;std::memcpy(&bits,&value,8);
   for(int i=0;i<10;++i)put(uint8_t((bits>>(7*i))&127));
  }
+ // Producer clock uses the same canonical big-endian MIDI digits as B4P/B4K.
+ for(int i=0;i<10;++i)put(uint8_t((p.producer>>(63-7*i))&127));
  put(0xf7);return m;
 }
 inline RelayPacket decodeRelayMessage(const RelayMIDI& m) noexcept {
- RelayPacket p;if(m.length!=67||m.bytes[0]!=0xf0||m.bytes[1]!=0x7d||m.bytes[2]!='B'||m.bytes[3]!='4'||m.bytes[4]!='R'||m.bytes[5]!=2||m.bytes[66]!=0xf7){p.kind=0;return p;}
- for(int i=1;i<66;++i)if(m.bytes[i]>127){p.kind=0;return p;}
+ RelayPacket p;if(m.length!=77||m.bytes[0]!=0xf0||m.bytes[1]!=0x7d||m.bytes[2]!='B'||m.bytes[3]!='4'||m.bytes[4]!='R'||m.bytes[5]!=3||m.bytes[76]!=0xf7){p.kind=0;return p;}
+ for(int i=1;i<76;++i)if(m.bytes[i]>127){p.kind=0;return p;}
  int n=6;p.kind=m.bytes[n++];for(int i=0;i<4;++i)p.serial|=uint32_t(m.bytes[n++])<<(7*i);
  p.program=int(m.bytes[n++])-1;p.previous=int(m.bytes[n++])-1;
  const int flags=m.bytes[n++];p.valid=flags&1;p.moving=flags&2;p.phaseKnown=flags&4;
@@ -41,6 +44,8 @@ inline RelayPacket decodeRelayMessage(const RelayMIDI& m) noexcept {
   uint64_t bits=0;for(int i=0;i<10;++i)bits|=uint64_t(m.bytes[n++])<<(7*i);
   std::memcpy(value,&bits,8);
  }
+ if(m.bytes[66]>1){p.kind=0;return p;}
+ for(int i=66;i<76;++i)p.producer=(p.producer<<7)|m.bytes[i];
  if(p.kind<1||p.kind>3||p.program< -1||p.program>63||p.previous< -1||p.previous>63||flags>15||p.settings.bars<1||p.settings.bars>15||p.settings.fade<1||p.settings.fade>24||
     (p.kind>=2&&(p.program<0||p.previous<0))||(p.kind==3&&p.settings.enabled)||
     !std::isfinite(p.beat)||!std::isfinite(p.origin)||!std::isfinite(p.effectiveBeat)||!std::isfinite(p.barLength)||!std::isfinite(p.bpm)||

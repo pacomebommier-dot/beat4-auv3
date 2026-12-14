@@ -594,7 +594,7 @@ Snapshot load(const State& s) noexcept {
         auto sendRelay=[&](const beat4::RelayPacket& packet){
             // A stale event may never update either receiver or preset timeline.
             if(packet.kind>=2&&!s->relayClock.ownsTransition(packet))return true;
-            if(!midiOut){s->relayStatus.store(kAudioUnitErr_CannotDoInCurrentContext);s->relayFailures.fetch_add(1);return false;}const auto message=beat4::relayMessage(packet);
+            if(!midiOut){s->relayStatus.store(kAudioUnitErr_CannotDoInCurrentContext);s->relayFailures.fetch_add(1);return false;}auto tagged=packet;tagged.producer=s->producer;const auto message=beat4::relayMessage(tagged);
             const auto status=midiOut(sampleTime,2,message.length,message.bytes.data());
             s->relayStatus.store(status);if(status==noErr){s->relaySent.fetch_add(1);if(packet.kind==2)s->relayTransitions.fetch_add(1);}
             if(status!=noErr){s->relayFailures.fetch_add(1);midiFailure(packet.program,4);}
