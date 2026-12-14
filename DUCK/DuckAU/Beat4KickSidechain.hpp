@@ -8,7 +8,7 @@ public:
     void prepare(double rate) noexcept {
         if (rate == rate_ || !(rate > 0) || !std::isfinite(rate)) return;
         rate_ = rate;
-        release_ = std::exp(-1 / (.045 * rate));
+        release_ = std::exp(-1 / (.025 * rate));
     }
     double next(double kick, double depth) noexcept {
         envelope_ = std::max(std::abs(kick), envelope_ * release_);

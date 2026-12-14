@@ -52,15 +52,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -a "$RUNNER_TEMP/Beat4DerivedData/Build/Products/Release-iphoneos/BEAT4.app" "$RUNNER_TEMP/Payload/"
-          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/001_V0.5.39_BEAT_IPA.ipa" Payload)
-          python3 Tools/verify_ipa.py 001_V0.5.39_BEAT_IPA.ipa --version 0.5.39 --build 39
-          python3 Tools/verify_icon_package.py 001_V0.5.39_BEAT_IPA.ipa --version 0.5.39 --build 39
-          shasum -a 256 001_V0.5.39_BEAT_IPA.ipa > BEAT4_R10_IPA_SHA256.txt
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/001_V0.5.40_BEAT_IPA.ipa" Payload)
+          python3 Tools/verify_ipa.py 001_V0.5.40_BEAT_IPA.ipa --version 0.5.40 --build 40
+          python3 Tools/verify_icon_package.py 001_V0.5.40_BEAT_IPA.ipa --version 0.5.40 --build 40
+          shasum -a 256 001_V0.5.40_BEAT_IPA.ipa > BEAT4_R10_IPA_SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BEAT4-V0-5-39-UNSIGNED-IPA
+          name: BEAT4-V0-5-40-UNSIGNED-IPA
           path: |
-            001_V0.5.39_BEAT_IPA.ipa
+            001_V0.5.40_BEAT_IPA.ipa
             BEAT4_R10_IPA_SHA256.txt
           if-no-files-found: error
       - name: Native UIKit state and responsive captures
@@ -90,10 +90,23 @@ jobs:
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -a "$RUNNER_TEMP/DuckDerived/Build/Products/Release-iphoneos/DUCK.app" "$RUNNER_TEMP/Payload/"
           test -d "$RUNNER_TEMP/Payload/DUCK.app/PlugIns/DuckAU.appex"
-          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/007_V0.1.1_DUCK_IPA.ipa" Payload)
-          shasum -a 256 007_V0.1.1_DUCK_IPA.ipa
+          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/007_V0.1.3_DUCK_IPA.ipa" Payload)
+          python3 - <<'PY'
+          import plistlib, zipfile, struct
+          with zipfile.ZipFile("007_V0.1.3_DUCK_IPA.ipa") as z:
+              assert z.testzip() is None
+              for path, identifier in (("Payload/DUCK.app", "com.b4mt.duck"), ("Payload/DUCK.app/PlugIns/DuckAU.appex", "com.b4mt.duck.au")):
+                  p = plistlib.loads(z.read(path + "/Info.plist"))
+                  assert (p["CFBundleIdentifier"], p["CFBundleShortVersionString"], p["CFBundleVersion"]) == (identifier, "0.1.3", "4"), p
+                  assert struct.unpack_from("<II", z.read(path + "/" + p["CFBundleExecutable"])) == (0xFEEDFACF, 0x0100000C)
+              c = p["NSExtension"]["NSExtensionAttributes"]["AudioComponents"][0]
+              assert (c["manufacturer"], c["type"], c["subtype"]) == ("B4MT", "aumf", "duk1")
+          PY
+          shasum -a 256 007_V0.1.3_DUCK_IPA.ipa > DUCK_IPA_SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: DUCK-V0-1-1-UNSIGNED-IPA
-          path: 007_V0.1.1_DUCK_IPA.ipa
+          name: DUCK-V0-1-3-UNSIGNED-IPA
+          path: |
+            007_V0.1.3_DUCK_IPA.ipa
+            DUCK_IPA_SHA256.txt
           if-no-files-found: error

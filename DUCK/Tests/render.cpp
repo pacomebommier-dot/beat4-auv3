@@ -15,4 +15,17 @@ int main() {
     processor.reset();
     a=processor.frame(.5f,.25f,0,0,1);
     assert(a.left==.5f && a.right==.25f);
+    for (const int sampleRate : {44100, 48000, 96000}) {
+        processor.prepare(sampleRate);
+        processor.reset();
+        a = processor.frame(.5f, .25f, 1.f, 0.f, .85f);
+        assert(near(a.reduction, .85f));
+        const int silenceFrames = static_cast<int>(std::round(.025 * sampleRate));
+        for (int frame = 0; frame < silenceFrames; ++frame) {
+            a = processor.frame(.5f, .25f, 0.f, 0.f, .85f);
+        }
+        const float expected = .85f * std::exp(-silenceFrames / (.025f * sampleRate));
+        assert(near(a.reduction, expected));
+        assert(near(a.left, .5f * (1.f - expected)));
+    }
 }
