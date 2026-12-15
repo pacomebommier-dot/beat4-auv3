@@ -817,6 +817,53 @@ static void finishSnapshotOpening(Beat4AudioUnit *unit,NSMutableData *challenge,
   assert([unit.fullStateForDocument[@"BEAT4KickWAV"] isEqual:waveData]);[unit resetKickWAV];assert(!unit.fullStateForDocument[@"BEAT4KickWAV"]);
   fprintf(stderr,"PASS KIK-002 native WAV import, missing/invalid file retention, reopen without file, reset\n");
   fprintf(stderr,"PASS GOLDEN residual native scenarios\n");
+  // Synthetic host only. Check callback loss, active vs queued settings, and document reload.
+  moving=NO;beat=0;hostBPM=128;[unit setEnabled:NO];tick();
+  [unit selectProgram:28];tick();
+  moving=YES;beat=1;tick();
+  assert(unit.currentProgram==28 && [[unit rampForProgram:28][@"enabled"] boolValue]);
+  assert([[unit rampForProgram:28][@"bars"] intValue]==4);
+  NSDictionary *playExport=beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"];
+  assert(playExport[@"28"] && ![playExport[@"1"][@"rampEnabled"] boolValue] && [playExport[@"1"][@"rampBars"] intValue]==5);
+  NSUInteger lossLED=ledMessages.count, lossOut=messages.count;
+  transportReady=NO;tick();[vc updateDisplay:nil];
+  assert(![unit.transportSnapshot[@"transportValid"] boolValue] && ![unit.transportSnapshot[@"synced"] boolValue]);
+  transportReady=YES;tick();[vc updateDisplay:nil];
+  assert([unit.transportSnapshot[@"transportValid"] boolValue] && [unit.transportSnapshot[@"moving"] boolValue]);
+  for(NSUInteger i=lossLED;i<ledMessages.count;++i){
+   int note=[ledMessages[i][@"bytes"][1] intValue];
+   assert(note!=12 && note!=16);
+  }
+  for(NSUInteger i=lossOut;i<messages.count;++i){
+   NSArray *bytes=messages[i][@"bytes"];
+   assert(!([bytes[0] intValue]==191 && ([bytes[1] intValue]==110 || [bytes[1] intValue]==111)));
+  }
+  moving=NO;beat=0;tick();
+  NSDictionary *playState=unit.fullStateForDocument;
+  [openingChallengeBytes setLength:0];unit.fullStateForDocument=playState;completeOpening();
+  assert([playExport isEqual:beat4::parseConfigurationData([unit exportConfigurationData:&error],&error)[@"songs"]]);
+  [unit selectProgram:1];tick();moving=YES;beat=33;tick();[unit selectProgram:2];tick();
+  assert(unit.currentProgram==1 && [unit.transportSnapshot[@"selectedPC"] intValue]==2);
+  NSDictionary *untouchedB=[[unit songForProgram:2] copy];
+  assert(![[unit rampForProgram:1][@"enabled"] boolValue]);
+  NSUInteger ledStart=ledMessages.count;
+  input=&rampPress;tick();input=nullptr;
+  assert(unit.currentProgram==1 && [unit.transportSnapshot[@"selectedPC"] intValue]==2);
+  assert([[unit rampForProgram:1][@"enabled"] boolValue] && [[unit rampForProgram:1][@"temporary"] boolValue]);
+  BOOL amberCleared=NO;
+  for(NSUInteger i=ledStart;i<ledMessages.count;++i)
+   if([ledMessages[i][@"bytes"] isEqual:@[@142,@62,@0]])amberCleared=YES;
+  assert(amberCleared);
+  [unit saveRampForProgram:unit.currentProgram];tick();
+  assert([untouchedB isEqual:[unit songForProgram:2]]);
+  NSDictionary *queueState=unit.fullStateForDocument;
+  moving=NO;beat=0;tick();[openingChallengeBytes setLength:0];unit.fullStateForDocument=queueState;completeOpening();
+  assert([[unit rampForProgram:1][@"enabled"] boolValue] && [[unit rampForProgram:1][@"bars"] intValue]==5);
+  assert(![[unit rampForProgram:1][@"temporary"] boolValue] && [untouchedB isEqual:[unit songForProgram:2]]);
+  [unit selectProgram:1];tick();
+  assert(![[unit rampForProgram:1][@"temporary"] boolValue]);
+  [@"BPM-008 PLAY export reload; TRN-006 callback loss/recovery; XON-008 queue LED save reload" writeToFile:[directory stringByAppendingPathComponent:@"V05.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
+  assert(!error);
   [@"PASS: 12 native UIKit renders, ACTIVE/SELECTED, grid colors, AUv3 MIDI anti-echo and Pitch Bend tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
   assert(!error);[unit deallocateRenderResources];
  } @catch(NSException *exception){
