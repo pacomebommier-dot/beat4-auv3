@@ -21,10 +21,10 @@ def prepare(source, destination):
     candidate = plistlib.loads(raw)
     objects = candidate['$objects']
     for name in ('M3', 'M6'):
-        assert objects[SCRIPTS[name]] == (ROOT / 'Integration' / (name+'.txt')).read_text().encode()
+        assert objects[SCRIPTS[name]] == (ROOT / 'Integration' / (name+'.txt')).read_bytes()
     title = objects[1]['title'].data
     objects[title] = destination.stem
-    objects[SCRIPTS['M2']] = (ROOT / 'Integration/M2.txt').read_text().encode()
+    objects[SCRIPTS['M2']] = (ROOT / 'Integration/M2.txt').read_bytes()
     changed = [i for i, (a, b) in enumerate(zip(original['$objects'], objects)) if a != b]
     assert changed == sorted([title, SCRIPTS['M2']]), changed
     assert len(objects) == len(original['$objects'])

@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def load(name, globals=None):
-    vm = Mozaic((pathlib.Path(os.environ.get('BEAT4_SCRIPT_DIR', ROOT / 'Integration')) / (name+'.txt')).read_text(), globals)
+    vm = Mozaic((pathlib.Path(os.environ.get('BEAT4_SCRIPT_DIR', ROOT / 'Integration')) / (name+'.txt')).read_text(encoding='utf-8'), globals)
     vm.call('OnLoad')
     vm.output.clear()
     return vm
