@@ -346,10 +346,6 @@
         sceneActive = sceneSlot
         scenePch = pchActive
         sceneTracking = 1
-        autoOverride = pchActive
-        if pchQueued >= 0
-          autoOverride = pchQueued
-        endif
         Call @SceneRecall
         Log {PRESET rappel XONE }, sceneActive + 1
       endif
@@ -939,6 +935,10 @@
   endif
   if sceneRecallKnown = 0
     Exit
+  endif
+  autoOverride = pchActive
+  if pchQueued >= 0
+    autoOverride = pchQueued
   endif
   FillArray morphManualFX, 0, 8
   Call @CaptureRecallCurve

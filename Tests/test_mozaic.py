@@ -30,6 +30,16 @@ class Presets(unittest.TestCase):
         self.assertEqual(vm.v['mix'], .4)
         self.assertFalse(any(x[0] in ('sendmidicc','sendmidipitchbend') for x in vm.output))
 
+    def test_empty_recall_does_not_interrupt_existing_curve(self):
+        vm=load('M2');local(vm);vm.v.update(hostrunning=1,pchactive=1,pchqueued=2,autooverride=-1)
+        vm.midi(224,0,0,0);vm.midi(224,0,0,64)
+        before=vm.a['fxtarget'][1]
+        vm.midi(144,14,39,127);vm.midi(128,14,39,0) # empty GLOBAL4
+        vm.midi(224,0,0,96)
+        self.assertGreater(vm.a['fxtarget'][1],before)
+        vm.midi(224,0,126,127)
+        self.assertEqual(vm.a['fxtarget'][1],100)
+
     def test_stopped_local_commits_and_survives_stop(self):
         vm = load('M2'); local(vm)
         vm.midi(192,15,2)
