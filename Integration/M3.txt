@@ -1,0 +1,932 @@
+// BEAT4 M3 — P04B/P05: Circuit pickup without forced mixer levels.
+// Q40: physical DRUMS ch15 (index 14), internal legacy key index 9.
+// SPOT12: restore known sound INIT of Drum4 only; never volume or SOLO.
+@OnLoad
+  if Unassigned circuitMemorySchema
+    circuitMemorySchema = 1
+    initCount = 0
+  endif
+  liveCount = 0
+  soloGroup = -1
+  GLOBAL58 = 0
+  temporaryActive = 0
+  temporaryInvalid = 0
+  packetStage = 0
+  FillArray mixerSent, -1, 8
+  beatProjectState = 0
+  yellowMixSerial = GLOBAL90
+  yellowMixReady = 0
+  yellowMixProgress = -1
+  GLOBAL92 = -1
+  sceneSeen = GLOBAL70
+  sceneAck = -1
+  scenePublish = GLOBAL80
+  FillArray sceneTracks, 0, 6
+  sceneTracks[1] = 1
+  sceneTracks[2] = 3
+  sceneTracks[3] = 5
+  sceneTracks[4] = 6
+  sceneTracks[5] = 7
+  FillArray scenePhysical, 0, 6
+  scenePhysical[1] = 1
+  scenePhysical[2] = 2
+  scenePhysical[3] = 3
+  scenePhysical[4] = 3
+  scenePhysical[5] = 3
+  FillArray sceneOwned, 0, 8
+  FillArray savedCircuit, -1, 6
+  base12Held = 0
+  filterValue = 64
+  GLOBAL94 = filterValue
+  GLOBAL95 = -1
+  GLOBAL96 = 0
+  circuitGesture = GLOBAL88
+  FillArray trackLevels, 0, 8
+  FillArray liveKnown, 0, 8
+  FillArray trackTarget, -1, 8
+  FillArray trackRate, 0.75, 8
+  FillArray trackOutput, -1, 8
+  FillArray oldPhysical, -1, 4
+  FillArray physicalTick, 0, 4
+  if Unassigned spot12InitSchema
+    spot12InitSchema = 1
+    FillArray spot12InitByProject, -1, 192
+  endif
+  if Unassigned circuitInitSchema
+    circuitInitSchema = 1
+    FillArray circuitInit, -1, 512
+    for initPch = 0 to 63
+      for initDrum = 0 to 2
+        circuitInit[initPch * 8 + 5 + initDrum] = spot12InitByProject[initPch * 3 + initDrum]
+      endfor
+    endfor
+  endif
+  FillArray spotCommanded, 0, 8
+  son4Manual = 0
+  son4TraceTick = -100
+  FillArray son4OutputTraceTick, -100, 3
+  // Latest send time for each track/CC value pair, including prior projects.
+  FillArray sentHistory, -1000, 1024
+  FillArray ccEchoKey, -1, 1024
+  FillArray ccEchoTick, -1000, 1024
+  ccEchoNext = 0
+  FillArray echoControlLow, -1000, 1024
+  FillArray echoControlHigh, -1000, 1024
+  FillArray liveIndexLow, -1, 1024
+  FillArray liveIndexHigh, -1, 1024
+  tickCount = 0
+  lastProject = -1
+  activeProject = -1
+  queuedProject = -1
+  barsFromActivation = 0
+  FillArray stepsByProject, 16, 64
+  SetShortName {Circuit Pickup P04B}
+  SetTimerInterval 10
+  StartTimer
+@End
+
+@OnMidiInput
+  // BEAT Preset Song State, channel 8: active PC and effective cycle.
+  if MIDICommand = 224 and MIDIChannel = 7
+    cycleProject = MIDIByte2 % 64
+    stepsByProject[cycleProject] = 16
+    if MIDIByte2 >= 64
+      stepsByProject[cycleProject] = 32
+    endif
+    Exit
+  endif
+  // MAJ freezes manual SON pickup ramps only.
+  if MIDIChannel = 14 and MIDIByte2 = 31 and (MIDICommand = 144 or MIDICommand = 128)
+    if MIDICommand = 144 and MIDIByte3 > 0
+      if base12Held = 0
+        for trackIndex = 0 to 7
+          if trackTarget[trackIndex] >= 0 and sceneOwned[trackIndex] = 0
+            trackTarget[trackIndex] = -1
+            trackLevels[trackIndex] = trackOutput[trackIndex]
+          endif
+        endfor
+      endif
+      base12Held = 1
+    else
+      base12Held = 0
+    endif
+    Exit
+  endif
+  Call @YellowMixCircuit
+  if MIDICommand = 224 and MIDIChannel = 15
+    beatProjectState = 1
+    nextProject = -1
+    if MIDIByte2 < 64
+      nextProject = MIDIByte2
+    endif
+    previousQueue = queuedProject
+    if nextProject <> activeProject
+      Call @ActivateProject
+    endif
+    queuedProject = -1
+    if MIDIByte3 < 64
+      queuedProject = MIDIByte3
+      if queuedProject <> previousQueue
+        son4Manual = 0
+      endif
+    endif
+    Exit
+  endif
+  if MIDICommand = 224 and MIDIChannel = 0
+    Exit
+  endif
+  Call @SceneReceive
+  // BEAT4 local change: immediate PC 0..63 arrives at its effective
+  // musical boundary and must NOT be delayed by another bar.
+  // Circuit physical queued change: PC 64..127 is a REQUEST, not active.
+  // AUM is the clock authority for the queued boundary in this experiment.
+  if beatProjectState = 0 and MIDICommand = 192 and MIDIChannel = 15
+    if MIDIByte2 >= 0 and MIDIByte2 < 64
+      nextProject = MIDIByte2
+      Call @ActivateProject
+    elseif MIDIByte2 >= 64 and MIDIByte2 < 128
+      nextProject = MIDIByte2 - 64
+      if HostRunning = 0
+        Call @ActivateProject
+      else
+        queuedProject = nextProject
+      endif
+    endif
+  endif
+  if MIDICommand = 176 and MIDIChannel = 8
+    if MIDIByte2 = 0
+      rxChannel = MIDIByte3
+      packetStage = 1
+    elseif MIDIByte2 = 1 and packetStage = 1
+      rxCC = MIDIByte3
+      packetStage = 2
+    elseif MIDIByte2 = 2 and packetStage = 2
+      packetStage = 0
+      // M1 encapsulates only Circuit feedback; keep the logical DRUM key stable.
+      if rxChannel = 9
+        Exit
+      endif
+      packetChannel = rxChannel
+      if packetChannel = 14
+        packetChannel = 9
+      endif
+      packetCC = rxCC
+      packetValue = MIDIByte3
+      Call @CircuitFeedback
+    else
+      packetStage = 0
+    endif
+    Exit
+  endif
+
+  if MIDICommand = 176 and MIDIChannel = 14
+    if MIDIByte2 >= 12 and MIDIByte2 <= 15
+      potIndex = MIDIByte2 - 12
+      if potIndex = 3 and tickCount - son4TraceTick >= 25
+        son4TraceTick = tickCount
+        Log {SON4 entree }, MIDIByte3, { MAJ }, base12Held
+      endif
+      if oldPhysical[potIndex] <> MIDIByte3
+        knobRate = 0.75
+        if oldPhysical[potIndex] >= 0
+          knobElapsed = tickCount - physicalTick[potIndex]
+          if knobElapsed < 1
+            knobElapsed = 1
+          endif
+          knobMotion = Abs (MIDIByte3 - oldPhysical[potIndex])
+          knobRate = 0.75 + 0.4 * (knobMotion / knobElapsed)
+          if knobRate > 3
+            knobRate = 3
+          endif
+        endif
+        knobPrevious = oldPhysical[potIndex]
+        oldPhysical[potIndex] = MIDIByte3
+        physicalTick[potIndex] = tickCount
+        if base12Held = 0
+          circuitGesture = circuitGesture + 1
+          groupIndex = potIndex
+          if potIndex = 3
+            son4Manual = 1
+            // Isolate the physical SON4 test to Circuit track 8 (Drum4).
+            groupFirst = 7
+            groupLast = 7
+          else
+            Call @GetGroupLimits
+          endif
+          for trackIndex = groupFirst to groupLast
+            sceneOwned[trackIndex] = 0
+            trackRate[trackIndex] = knobRate
+            if liveKnown[trackIndex] = 0
+              // No usable starting level: send the physical target once.
+              trackLevels[trackIndex] = MIDIByte3
+              trackTarget[trackIndex] = -1
+              liveKnown[trackIndex] = 1
+              Call @SendTrackVolume
+            elseif trackOutput[trackIndex] = knobPrevious
+              // Alignment is evaluated separately for each track in the group.
+              trackLevels[trackIndex] = MIDIByte3
+              trackTarget[trackIndex] = -1
+              Call @SendTrackVolume
+            else
+              trackTarget[trackIndex] = MIDIByte3
+            endif
+          endfor
+          if soloGroup >= 0
+            Call @PublishSolo
+          endif
+        endif
+      endif
+    endif
+  endif
+
+  if MIDICommand = 144 and MIDIChannel = 14 and MIDIByte3 > 0
+    if MIDIByte2 = 25
+      Call @CircuitInitRecall
+      Exit
+    elseif MIDIByte2 = 43
+      Call @ResetDrum4Sound
+      Exit
+    elseif MIDIByte2 >= 40 and MIDIByte2 <= 42
+      groupIndex = MIDIByte2 - 40
+      Call @CircuitSolo
+      Exit
+    endif
+  endif
+  if MIDICommand = 176 and MIDIChannel = 14 and MIDIByte2 = 0 and base12Held = 0
+    filterDelta = 0
+    // Two's-complement relative: 1..63 = positive; 65..127 = negative.
+    if MIDIByte3 > 0 and MIDIByte3 < 64
+      filterDelta = MIDIByte3
+    endif
+    if MIDIByte3 > 64
+      filterDelta = MIDIByte3 - 128
+    endif
+    if filterDelta <> 0
+      Call @FilterManual
+      previousFilter = filterValue
+      filterValue = filterValue + filterDelta
+      if filterValue > 127
+        filterValue = 127
+      endif
+      if filterValue < 0
+        filterValue = 0
+      endif
+      if filterValue <> previousFilter
+        packetChannel = 15
+        packetCC = 74
+        packetValue = filterValue
+        Call @CircuitSend
+      endif
+    endif
+  endif
+
+  // TOP1 press: force true OFF/neutral (64), even if already neutral.
+  if MIDICommand = 144 and MIDIChannel = 14 and MIDIByte2 = 52 and MIDIByte3 > 0
+    Call @FilterManual
+    filterValue = 64
+    packetChannel = 15
+    packetCC = 74
+    packetValue = 64
+    Call @CircuitSend
+  endif
+@End
+
+@OnTimer
+  if GLOBAL95 >= 0
+    packetValue = GLOBAL95
+    GLOBAL95 = -1
+    if packetValue >= 128 and packetValue <= 255
+      packetValue = packetValue - 128
+    endif
+    if packetValue >= 0 and packetValue <= 127 and packetValue <> filterValue
+      packetChannel = 15
+      packetCC = 74
+      Call @CircuitSend
+    endif
+  endif
+  Call @YellowMixCircuit
+  Call @SceneReceive
+  tickCount = tickCount + 1
+  for trackIndex = 0 to 7
+    if trackTarget[trackIndex] >= 0
+      distance = Abs (trackTarget[trackIndex] - trackLevels[trackIndex])
+      rampStep = trackRate[trackIndex]
+      // Drum2/3/4: independent rates account for each distance.
+      if trackIndex >= 5 and sceneOwned[trackIndex] = 0
+        rampStep = rampStep + distance * 0.012
+      endif
+      if distance <= rampStep
+        trackLevels[trackIndex] = trackTarget[trackIndex]
+        trackTarget[trackIndex] = -1
+      elseif trackTarget[trackIndex] > trackLevels[trackIndex]
+        trackLevels[trackIndex] = trackLevels[trackIndex] + rampStep
+      else
+        trackLevels[trackIndex] = trackLevels[trackIndex] - rampStep
+      endif
+      roundedLevel = Round trackLevels[trackIndex]
+      if roundedLevel <> trackOutput[trackIndex]
+        Call @SendTrackVolume
+      endif
+    endif
+  endfor
+  Call @ScenePublish
+@End
+
+// Additional Mozaic events for queued project changes from Circuit itself.
+// @OnNewBar is host-quantized and is not dependent on wall-clock timers.
+@OnNewBar
+  Call @YellowMixCircuit
+  barsFromActivation = barsFromActivation + 1
+  if beatProjectState = 0 and queuedProject >= 0
+    readyNow = 1
+    // Use STEPS OF THE OUTGOING ACTIVE SONG, not destination SONG.
+    if activeProject >= 0
+      if stepsByProject[activeProject] = 32
+        readyNow = 0
+        if barsFromActivation % 2 = 0
+          readyNow = 1
+        endif
+      endif
+    endif
+    if readyNow = 1
+      nextProject = queuedProject
+      Call @ActivateProject
+    endif
+  endif
+@End
+
+@OnHostStop
+  // A confirmed STOP recall is not a transition to cancel.
+  if GLOBAL95 < 128
+    GLOBAL95 = -1
+  endif
+  queuedProject = -1
+  GLOBAL92 = -1
+@End
+
+@OnHostStart
+  // Cycle origin is re-anchored to the host restart.
+  son4Manual = 0
+  barsFromActivation = 0
+@End
+
+@ActivateProject
+  if temporaryActive = 1
+    temporaryInvalid = 1
+  endif
+  liveCount = 0
+  packetStage = 0
+  soloGroup = -1
+  GLOBAL58 = 0
+  FillArray mixerSent, -1, 8
+  GLOBAL92 = HostBar
+  yellowMixReady = 0
+  activeProject = nextProject
+  lastProject = nextProject
+  queuedProject = -1
+  barsFromActivation = 0
+  for trackIndex = 0 to 7
+    if trackIndex < 5 or son4Manual = 0 or trackTarget[trackIndex] < 0
+      liveKnown[trackIndex] = 0
+      trackTarget[trackIndex] = -1
+      trackOutput[trackIndex] = -1
+    endif
+  endfor
+  if nextProject <> previousQueue
+    son4Manual = 0
+  endif
+  FillArray spotCommanded, 0, 8
+  // Keep physical baselines. Await a fresh LIVE value or a real movement.
+@End
+
+// Physical pots map 1->Synth1, 2->Synth2, 3->Audio2, 4->Drum2..4.
+@GetGroupLimits
+  groupFirst = 0
+  groupLast = 0
+  if groupIndex = 1
+    groupFirst = 1
+    groupLast = 1
+  elseif groupIndex = 2
+    groupFirst = 3
+    groupLast = 3
+  elseif groupIndex = 3
+    groupFirst = 5
+    groupLast = 7
+  endif
+@End
+
+// A single output code path for all physical tracks + echo bookkeeping.
+// All values MIDI 0..127, rounded only when sent, float internally.
+@SendTrackVolume
+  outValue = Round trackLevels[trackIndex]
+  if outValue < 0
+    outValue = 0
+  endif
+  if outValue > 127
+    outValue = 127
+  endif
+  trackOutput[trackIndex] = outValue
+  liveKnown[trackIndex] = 1
+  if soloGroup >= 0
+    if trackIndex < soloFirst or trackIndex > soloLast
+      outValue = 0
+    endif
+  endif
+  if mixerSent[trackIndex] = outValue
+    Exit
+  endif
+  mixerSent[trackIndex] = outValue
+  if trackIndex = 0
+    SendMIDICC 15, 12, outValue
+  elseif trackIndex = 1
+    SendMIDICC 15, 14, outValue
+  elseif trackIndex = 2
+    SendMIDICC 15, 13, outValue
+  elseif trackIndex = 3
+    SendMIDICC 15, 15, outValue
+  elseif trackIndex = 4
+    SendMIDICC 14, 12, outValue
+  elseif trackIndex = 5
+    SendMIDICC 14, 23, outValue
+  elseif trackIndex = 6
+    SendMIDICC 14, 45, outValue
+  elseif trackIndex = 7
+    SendMIDICC 14, 53, outValue
+  endif
+  spotCommanded[trackIndex] = 1
+  if trackIndex >= 5
+    spot12Drum = trackIndex - 5
+    if tickCount - son4OutputTraceTick[spot12Drum] >= 25
+      son4OutputTraceTick[spot12Drum] = tickCount
+      Log {SON4 sortie piste}, trackIndex + 1, { valeur }, outValue
+    endif
+  endif
+  sentIndex = trackIndex * 128 + outValue
+  sentHistory[sentIndex] = tickCount
+@End
+
+@SceneReceive
+  incomingScene = GLOBAL70
+  if incomingScene > 0 and incomingScene <> sceneSeen and incomingScene % 2 = 0
+    sceneOp = GLOBAL71
+    incomingRate = GLOBAL78
+    sceneRequest[0] = GLOBAL72
+    sceneRequest[1] = GLOBAL73
+    sceneRequest[2] = GLOBAL74
+    sceneRequest[3] = GLOBAL75
+    sceneRequest[4] = GLOBAL76
+    sceneRequest[5] = GLOBAL77
+    if incomingScene = GLOBAL70
+      sceneSeen = incomingScene
+      if sceneOp = 2
+        sceneAck = incomingScene
+        Call @ScenePublish
+      endif
+    endif
+  endif
+@End
+
+@ScenePublish
+  scenePublish = scenePublish + 2 - (scenePublish % 2)
+  GLOBAL80 = scenePublish - 1
+  GLOBAL81 = sceneAck
+  GLOBAL88 = circuitGesture
+  GLOBAL82 = trackOutput[0]
+  GLOBAL60 = savedCircuit[0]
+  GLOBAL83 = trackOutput[1]
+  GLOBAL61 = savedCircuit[1]
+  GLOBAL84 = trackOutput[3]
+  GLOBAL62 = savedCircuit[2]
+  GLOBAL85 = trackOutput[5]
+  GLOBAL63 = savedCircuit[3]
+  GLOBAL86 = trackOutput[6]
+  GLOBAL64 = savedCircuit[4]
+  GLOBAL87 = trackOutput[7]
+  GLOBAL65 = savedCircuit[5]
+  GLOBAL59 = activeProject + 1
+  GLOBAL66 = -1
+  if activeProject >= 0
+    GLOBAL66 = circuitInit[activeProject * 8 + 0]
+  endif
+  GLOBAL67 = -1
+  if activeProject >= 0
+    GLOBAL67 = circuitInit[activeProject * 8 + 1]
+  endif
+  GLOBAL68 = -1
+  if activeProject >= 0
+    GLOBAL68 = circuitInit[activeProject * 8 + 3]
+  endif
+  GLOBAL69 = -1
+  if activeProject >= 0
+    GLOBAL69 = circuitInit[activeProject * 8 + 5]
+  endif
+  GLOBAL79 = -1
+  if activeProject >= 0
+    GLOBAL79 = circuitInit[activeProject * 8 + 6]
+  endif
+  GLOBAL89 = -1
+  if activeProject >= 0
+    GLOBAL89 = circuitInit[activeProject * 8 + 7]
+  endif
+  GLOBAL80 = scenePublish
+@End
+
+@YellowMixCircuit
+  // Keep a predicted change boundary for M2's PRE BEAT guard.
+  if queuedProject >= 0 and GLOBAL92 <> HostBar
+    yellowQueueBar = HostBar + 1
+    if activeProject >= 0
+      if stepsByProject[activeProject] = 32 and (barsFromActivation + 1) % 2 <> 0
+        yellowQueueBar = HostBar + 2
+      endif
+    endif
+    GLOBAL92 = yellowQueueBar
+  elseif queuedProject < 0 and GLOBAL92 > HostBar
+    GLOBAL92 = -1
+  endif
+  if GLOBAL90 <> yellowMixSerial
+    yellowMixSerial = GLOBAL90
+    temporaryActive = 1
+    temporaryInvalid = 0
+    temporaryProgress = -1
+    temporaryCount = liveCount
+    CopyArray liveKey, temporaryKey, 1024
+    CopyArray liveValue, temporaryValue, 1024
+    CopyArray trackOutput, temporaryVolume, 8
+    temporarySolo = soloGroup
+  endif
+  if temporaryActive = 0
+    Exit
+  endif
+  if GLOBAL91 = -2
+    temporaryActive = 0
+    Exit
+  endif
+  if temporaryInvalid = 1 or GLOBAL91 < 0 or GLOBAL91 = temporaryProgress
+    Exit
+  endif
+  if temporaryProgress < 0
+    CopyArray trackOutput, yellowMixFrom, 8
+  endif
+  temporaryProgress = GLOBAL91
+  if temporaryProgress = 1
+    soloGroup = temporarySolo
+    Call @CircuitSoloLimits
+    if temporaryCount > 0
+      for restoreIndex = 0 to temporaryCount - 1
+        packetCC = temporaryKey[restoreIndex] % 128
+        packetChannel = (temporaryKey[restoreIndex] - packetCC) / 128
+        packetValue = temporaryValue[restoreIndex]
+        Call @CircuitRestore
+      endfor
+    endif
+  endif
+  for trackIndex = 0 to 7
+    if temporaryVolume[trackIndex] >= 0
+      if yellowMixFrom[trackIndex] >= 0
+        trackLevels[trackIndex] = yellowMixFrom[trackIndex] + temporaryProgress * (temporaryVolume[trackIndex] - yellowMixFrom[trackIndex])
+        trackTarget[trackIndex] = -1
+        Call @SendTrackVolume
+      elseif temporaryProgress = 1
+        trackLevels[trackIndex] = temporaryVolume[trackIndex]
+        trackTarget[trackIndex] = -1
+        Call @SendTrackVolume
+      endif
+    endif
+  endfor
+  if temporaryProgress = 1
+    temporaryActive = 0
+    Call @PublishSolo
+  endif
+@End
+
+@CircuitFeedback
+  Call @CircuitMixerIndex
+  if incomingIndex >= 0
+    echoIndex = incomingIndex * 128 + packetValue
+    if tickCount - sentHistory[echoIndex] < 30
+      Exit
+    endif
+    soloNewLevel = 1 - liveKnown[incomingIndex]
+    trackLevels[incomingIndex] = packetValue
+    trackOutput[incomingIndex] = packetValue
+    liveKnown[incomingIndex] = 1
+    mixerSent[incomingIndex] = packetValue
+  else
+    Call @CheckCircuitEcho
+    if ccIsEcho = 1
+      Exit
+    endif
+    Call @CircuitRememberLive
+  endif
+  if temporaryActive = 0 and activeProject >= 0
+    Call @CircuitLearnInit
+  endif
+  if incomingIndex >= 0 and soloGroup >= 0
+    if incomingIndex < soloFirst or incomingIndex > soloLast
+      trackIndex = incomingIndex
+      Call @SendTrackVolume
+      if soloNewLevel = 1
+        Call @PublishSolo
+      endif
+    endif
+  endif
+@End
+
+@CircuitMixerIndex
+  incomingIndex = -1
+  if packetChannel = 15
+    if packetCC = 12
+      incomingIndex = 0
+    elseif packetCC = 14
+      incomingIndex = 1
+    elseif packetCC = 13
+      incomingIndex = 2
+    elseif packetCC = 15
+      incomingIndex = 3
+    endif
+  endif
+  if packetChannel = 9
+    if packetCC = 12
+      incomingIndex = 4
+    elseif packetCC = 23
+      incomingIndex = 5
+    elseif packetCC = 45
+      incomingIndex = 6
+    elseif packetCC = 53
+      incomingIndex = 7
+    endif
+  endif
+
+@End
+
+@CircuitRememberLive
+  lookup = packetChannel * 128 + packetCC
+  Call @FindCircuitLive
+  if liveSlot < 0 and liveCount < 1024
+    liveSlot = liveCount
+    liveKey[liveSlot] = lookup
+    if lookup < 1024
+      liveIndexLow[lookup] = liveSlot
+    else
+      liveIndexHigh[lookup - 1024] = liveSlot
+    endif
+    liveCount = liveCount + 1
+  endif
+  if liveSlot >= 0
+    liveValue[liveSlot] = packetValue
+  endif
+@End
+
+@CircuitLearnInit
+  if incomingIndex >= 0
+    initKey = activeProject * 8 + incomingIndex
+    if spotCommanded[incomingIndex] = 0 and circuitInit[initKey] < 0
+      circuitInit[initKey] = packetValue
+    endif
+    Exit
+  endif
+  if packetChannel = 9
+    Call @ResolveDrumInit
+    // Do not create a second logical INIT if an alias already exists.
+    if drumFirstInitSlot >= 0
+      Exit
+    endif
+  endif
+  lookup = activeProject * 2048 + packetChannel * 128 + packetCC
+  if initCount > 0
+    for searchIndex = 0 to initCount - 1
+      if initKeys[searchIndex] = lookup
+        Exit
+      endif
+    endfor
+  endif
+  if initCount < 1024
+    initKeys[initCount] = lookup
+    initValues[initCount] = packetValue
+    initCount = initCount + 1
+  endif
+@End
+
+@CircuitInitRecall
+  if activeProject < 0
+    Exit
+  endif
+  if initCount > 0
+    projectStart = activeProject * 2048
+    for restoreIndex = 0 to initCount - 1
+      initOffset = initKeys[restoreIndex] - projectStart
+      if initOffset >= 0 and initOffset < 2048
+        packetCC = initOffset % 128
+        packetChannel = (initOffset - packetCC) / 128
+        packetValue = initValues[restoreIndex]
+        if packetChannel = 9 or packetChannel = 14
+          Call @ResolveDrumInit
+          if restoreIndex = drumFirstInitSlot and drumInitValue >= 0
+            packetChannel = 9
+            packetValue = drumInitValue
+            Call @CircuitSend
+          endif
+        elseif packetChannel <> 15 or packetCC <> 74
+          Call @CircuitSend
+        endif
+      endif
+    endfor
+  endif
+  packetChannel = 15
+  packetCC = 74
+  Call @FilterManual
+  packetValue = 64
+  Call @CircuitSend
+@End
+
+@CircuitRestore
+  lookup = packetChannel * 128 + packetCC
+  Call @FindCircuitLive
+  if liveSlot >= 0
+    if liveValue[liveSlot] = packetValue
+      Exit
+    endif
+  endif
+  Call @CircuitSend
+@End
+
+@FindCircuitLive
+  if lookup < 1024
+    liveSlot = liveIndexLow[lookup]
+  else
+    liveSlot = liveIndexHigh[lookup - 1024]
+  endif
+  // Project activation resets liveCount. Reject indices from the old rows.
+  if liveSlot < 0 or liveSlot >= liveCount
+    liveSlot = -1
+  elseif liveKey[liveSlot] <> lookup
+    liveSlot = -1
+  endif
+@End
+
+@CircuitSend
+  Call @RememberCircuitCommand
+  if packetChannel = 9
+    SendMIDICC 14, packetCC, packetValue
+  else
+    SendMIDICC packetChannel, packetCC, packetValue
+  endif
+  if packetChannel = 15 and packetCC = 74
+    filterValue = packetValue
+    GLOBAL94 = filterValue
+  endif
+  Call @CircuitRememberLive
+@End
+
+@CircuitSolo
+  if soloGroup = groupIndex
+    soloGroup = -1
+  else
+    soloGroup = groupIndex
+  endif
+  Call @CircuitSoloLimits
+  for trackIndex = 0 to 7
+    if soloGroup >= 0
+      if trackIndex < soloFirst or trackIndex > soloLast
+        if liveKnown[trackIndex] = 0 and activeProject >= 0
+          soloInitIndex = activeProject * 8 + trackIndex
+          if circuitInit[soloInitIndex] >= 0
+            trackOutput[trackIndex] = circuitInit[soloInitIndex]
+            liveKnown[trackIndex] = 1
+          endif
+        endif
+      endif
+    endif
+    if liveKnown[trackIndex] = 1
+      trackLevels[trackIndex] = trackOutput[trackIndex]
+      Call @SendTrackVolume
+    endif
+  endfor
+  Call @PublishSolo
+  Log {SOLO groupe -1=off }, soloGroup, { volumes inconnus hors groupe }, soloMissing
+@End
+
+@CircuitSoloLimits
+  if soloGroup >= 0
+    groupIndex = soloGroup
+    Call @GetGroupLimits
+    soloFirst = groupFirst
+    soloLast = groupLast
+  endif
+@End
+
+@RememberCircuitCommand
+  echoControl = packetChannel * 128 + packetCC
+  if echoControl < 1024
+    echoControlLow[echoControl] = tickCount
+  else
+    echoControlHigh[echoControl - 1024] = tickCount
+  endif
+  ccEchoKey[ccEchoNext] = echoControl * 128 + packetValue
+  ccEchoTick[ccEchoNext] = tickCount
+  ccEchoNext = (ccEchoNext + 1) % 1024
+@End
+
+@CheckCircuitEcho
+  ccIsEcho = 0
+  echoControl = packetChannel * 128 + packetCC
+  if echoControl < 1024
+    controlTick = echoControlLow[echoControl]
+  else
+    controlTick = echoControlHigh[echoControl - 1024]
+  endif
+  if tickCount - controlTick >= 30
+    Exit
+  endif
+  echoPacketKey = echoControl * 128 + packetValue
+  echoSlot = ccEchoNext
+  for echoScan = 0 to 1023
+    echoSlot = (echoSlot + 1023) % 1024
+    if tickCount - ccEchoTick[echoSlot] >= 30
+      Exit
+    endif
+    if ccEchoKey[echoSlot] = echoPacketKey
+      ccIsEcho = 1
+      Exit
+    endif
+  endfor
+@End
+
+@PublishSolo
+  soloMissing = 0
+  if soloGroup < 0
+    GLOBAL58 = 0
+    Exit
+  endif
+  for soloTrack = 0 to 7
+    if soloTrack < soloFirst or soloTrack > soloLast
+      if liveKnown[soloTrack] = 0
+        soloMissing = soloMissing + 1
+      endif
+    endif
+  endfor
+  GLOBAL58 = soloGroup + 1
+  if soloMissing > 0
+    GLOBAL58 = GLOBAL58 + 4
+  endif
+@End
+
+@FilterManual
+  GLOBAL95 = -1
+  GLOBAL96 = GLOBAL96 + 1
+@End
+
+// Resolve historical aliases without changing either stored key/value.
+// A conflict or invalid stored value is not a known, usable INIT.
+@ResolveDrumInit
+  drumInitValue = -1
+  drumFirstInitSlot = -1
+  drumInitConflict = 0
+  if activeProject < 0 or initCount <= 0
+    Exit
+  endif
+  drumLogicalKey = activeProject * 2048 + 9 * 128 + packetCC
+  drumPhysicalKey = activeProject * 2048 + 14 * 128 + packetCC
+  for drumInitScan = 0 to initCount - 1
+    if initKeys[drumInitScan] = drumLogicalKey or initKeys[drumInitScan] = drumPhysicalKey
+      if drumFirstInitSlot < 0
+        drumFirstInitSlot = drumInitScan
+        drumInitValue = initValues[drumInitScan]
+      elseif initValues[drumInitScan] <> drumInitValue
+        drumInitConflict = 1
+      endif
+      if initValues[drumInitScan] < 0 or initValues[drumInitScan] > 127
+        drumInitConflict = 1
+      endif
+    endif
+  endfor
+  if drumInitConflict = 1
+    drumInitValue = -1
+    Log {DRUM INIT conflict or invalid CC}, packetCC, { SONG}, activeProject + 1
+  endif
+@End
+
+// Q07/Q31/Q40. No fallback values, no mixer or SOLO writes.
+@ResetDrum4Sound
+  if activeProject < 0
+    Exit
+  endif
+  for drumMacro = 0 to 3
+    if drumMacro = 0
+      packetCC = 55
+    elseif drumMacro = 1
+      packetCC = 57
+    elseif drumMacro = 2
+      packetCC = 61
+    else
+      packetCC = 76
+    endif
+    Call @ResolveDrumInit
+    if drumInitValue >= 0
+      packetChannel = 9
+      packetValue = drumInitValue
+      Call @CircuitSend
+    endif
+  endfor
+@End

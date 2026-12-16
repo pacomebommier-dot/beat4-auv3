@@ -4,3 +4,5 @@ DerivedData/
 *.ipa
 xcuserdata/
 *.xcuserstate
+
+__pycache__/

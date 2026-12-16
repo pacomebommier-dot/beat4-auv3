@@ -2,9 +2,9 @@
 
 Instrument AUv3 pour AUM, conservant le moteur KICK/SUB/LEVEL et les quatre barres du projet existant.
 
-**Version de test R10 : 0.5.9 build 9. IPA non signée produite selon la procédure habituelle des livraisons V0.5.6 ; validation matérielle AUM/Circuit encore ouverte.**
+**Candidat : 0.5.43 build 43, issu de R6 (8d9e52e). IPA à signer avec la procédure habituelle Sideloadly ; essais iPad après livraison.**
 
-Le [contrat consolidé R10](docs/r10/01_CONTRAT_CONSOLIDE_R10.md) est prioritaire. Les règles BPM/MODE du [contrat V08](docs/r10/01_CONTRAT_PC_TEMPO_FIX_V08.md) restent applicables au moment de l’activation effective du PC.
+Le [GOLDEN courant](https://docs.google.com/document/d/16rmndc8ytGfL3cMXYszuJr_wuvVNR4DL/edit) est la référence fonctionnelle. La [méthode existante](https://docs.google.com/document/d/1iRZdYUp1jPZxN0AvWhUSgLiF34Y-JWd2/edit) définit le cycle de livraison. Les descriptions R10 ci-dessous sont historiques. Les règles BPM/MODE du [contrat V08](docs/r10/01_CONTRAT_PC_TEMPO_FIX_V08.md) restent applicables au moment de l’activation effective du PC.
 
 ## Fonctionnement
 
@@ -31,7 +31,7 @@ bash Tests/run.sh
 BEAT4_SANITIZE=1 bash Tests/run.sh
 ```
 
-Quatorze exécutables C++ couvrent PC/QUEUE, tempo/MODE, octets MIDI, validation des mémoires, journal, transport, audio et géométrie. Les contrôles géométriques ne sont pas des captures UIKit.
+Les exécutables C++ couvrent PC/QUEUE, tempo/MODE, octets MIDI, validation des mémoires, journal, transport, audio et géométrie. Les contrôles géométriques ne sont pas des captures UIKit.
 
 Sur Mac : ouvrir `Beat4.xcodeproj`, schéma `Beat4App`, configurer les identifiants et la signature de l’app et de l’extension. Le workflow iOS sur runner Intel compile sans signature, exécute le test natif `Tests/test_persistence.mm` et produit douze captures UIKit avec assertions d’état/couleurs et trace MIDI sur hôte simulé (`Tests/native_snapshots.sh`). Après ces contrôles, il emballe une IPA non signée et vérifie les versions, identifiants et exécutables arm64 de l’application et de son extension. Le fichier sert à la procédure habituelle de signature/installation de test.
 

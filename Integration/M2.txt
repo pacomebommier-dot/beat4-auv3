@@ -1,0 +1,1932 @@
+// BEAT4 RECHERCHE V12 - FX 0 = LOWER BOUND, SPOT = LOWER BOUND, PICKUP
+// XONE channel 15 CC19 -> internal Pitch Bend channels 13 and 14.
+// No MIDI thru. Pitch bends -> AUM MIDI Control; TOP4 red LED -> XONE:K2. Never route to Circuit.
+// Initial session mix: DRY 100%, WET 0%; BUS FINAL 80%.
+// Reset first-message baseline at every load; no automatic jump.
+@OnLoad
+  incPacket = [125, 66, 52, 1, 0, 0, 0]
+  presetStatusPacket = [125, 66, 52, 2]
+  incTick = 0
+  traceFaderTick = -5
+  traceWetTick = -5
+  outputMix = -1
+  wetCachedMix = -1
+  sceneCompareDirty = 1
+  outputBusPercent = -1
+  incCC = -1
+  incDownTick = -100
+  incUpTick = -100
+  incAlertTick = -100
+  incMode = 0
+  incLastMode = -1
+  relayReportPch = -1
+  relayReport = 0
+  manualRecallTicks = -1
+  GLOBAL93 = 0
+  autoPch = -1
+  autoOverride = -1
+  autoLast = -1
+  pchActive = -1
+  pchQueued = -1
+  yellowMode = 0
+  yellowHeld = 0
+  yellowPressTicks = 0
+  yellowLong = 0
+  yellowClock = 0
+  yellowElapsed = 0
+  yellowSerial = Abs GLOBAL90
+  yellowLed = 0
+  GLOBAL91 = -1
+  if Unassigned sceneSchema
+    sceneSchema = 1
+    sceneActive = 0
+    FillArray sceneSaved, -1, 120
+    FillArray sceneCurrent, -1, 120
+    FillArray sceneExists, 0, 8
+  endif
+  if Unassigned localPresetSchema
+    localPresetSchema = 1
+    FillArray localPreset1, -1, 960
+    FillArray localPreset8, -1, 960
+    FillArray localHas1, 0, 64
+    FillArray localHas8, 0, 64
+  endif
+  if Unassigned filterPresetSchema
+    filterPresetSchema = 1
+    FillArray filterScene, 64, 8
+    FillArray filterLocal1, 64, 64
+    FillArray filterLocal8, 64, 64
+  endif
+  filterRecallGesture = GLOBAL96
+  filterMorphGesture = GLOBAL96
+  scenePch = -1
+  diagPresetTicks = 0
+  sceneHeld = -1
+  scenePressTicks = 0
+  sceneTracking = 0
+  sceneStateBase = GLOBAL80
+  FillArray sceneRemote, -1, 6
+  FillArray morphCircuitInit, -1, 6
+  morphInitPch = -1
+  FillArray sceneShown, -1, 8
+  sceneLedTicks = 49
+  for sc = 0 to 7
+    Call @PresetLEDNote
+    SendMIDINoteOff 14, sceneNote, 0
+    SendMIDINoteOff 14, sceneNote + 36, 0
+    SendMIDINoteOff 14, sceneNote + 72, 0
+  endfor
+  sceneMixRamp = -1
+  morphMix = 0
+  if Unassigned morphSlots
+    FillArray morphSlots, 0, 2
+    morphSlots[1] = 7
+  endif
+  FillArray morphEnabled, 0, 2
+  FillArray morphButtons, 0, 2
+  FillArray morphUsed, 0, 2
+  morphFader = -1
+  morphLastTick = 0
+  morphDirection = -1
+  morphEngaged = 0
+  morphRebase = 0
+  morphTick = 0
+  morphBlink = 0
+  FillArray morphManualFX, 0, 8
+  SendMIDINoteOff 14, 24, 0
+  SendMIDINoteOff 14, 27, 0
+  base12Held = 0
+  majLedTicks = 0
+  SendMIDINoteOff 14, 67, 0
+  idleTicks = 0
+  synced = 0
+  initialized = 0
+  previous = 0
+  direction = 0
+  target = 0
+  mix = 0
+  physical = 0
+  alpha = 0.1333333333
+  lastDry = -1
+  lastWet = -1
+  // E4 CC3 is RELATIVE (two's complement), never uses pickup/rattrapage.
+  busPercent = 80
+  lastBus = -1
+  // Eight FX groups: start unknown; zero is a pickup estimate until the first outgoing CC.
+  // FX XONE knobs ch15 CC4..11, FX SPOT notes48..51,44..47.
+  // Output isolated AUM MIDI Control on ch11 (Mozaic index10) CC80..87.
+  FillArray fxValue, 0, 8
+  FillArray fxGesture, 0, 8
+  FillArray fxTarget, 0, 8
+  FillArray fxStep, 0.75, 8
+  FillArray fxSent, 0, 8
+  FillArray fxLastTick, 0, 8
+  fxTick = 0
+  FillArray fxLastPhysical, -1, 8
+  FillArray fxFlashTicks, 0, 8
+  FillArray fxKnown, 0, 8
+  FillArray fxArmed, 0, 8
+  mixArmed = 0
+  busArmed = 0
+  sceneGestureSeen = GLOBAL88
+  top4FlashTicks = 0
+  top1FlashTicks = 0
+  soloLedShown = 0
+  for soloLedNote = 40 to 43
+    SendMIDINoteOff 14, soloLedNote, 0
+    SendMIDINoteOff 14, soloLedNote + 36, 0
+  endfor
+  // Request persisted backup after AUM has loaded both instances.
+  GLOBAL0 = 0
+  bpNext = 0
+  bpPending = 0
+  bpWait = 0
+  bpTimeout = 0
+  bpScanned = 0
+  // 0..135 dirty records, 136 pending SONG+1, 137 ENC1 generation
+  FillArray bpDirty, 0, 138
+  SetTimerInterval 10
+  StartTimer
+@End
+
+
+@OnHostStop
+  bpDirty[136] = 0
+  relayReportPch = -1
+  relayReport = 0
+  if pchQueued >= 0 and scenePch = pchQueued and scenePch <> pchActive
+    scenePch = pchActive
+  endif
+  pchQueued = -1
+  autoPch = -1
+  autoLast = -1
+  manualRecallTicks = -1
+  if GLOBAL95 < 128
+    GLOBAL95 = -1
+  endif
+  for stopFX = 0 to 7
+    fxValue[stopFX] = fxSent[stopFX]
+    fxTarget[stopFX] = fxSent[stopFX]
+    fxArmed[stopFX] = 0
+    fxGesture[stopFX] = 0
+  endfor
+  FillArray autoGoal, -1, 15
+  sceneMixRamp = -1
+  morphMix = 0
+  morphEngaged = 0
+  morphDirection = -1
+  morphRebase = 1
+  target = mix
+  direction = 0
+  synced = 0
+  autoOverride = pchActive
+  yellowClock = 0
+  if yellowMode = 2
+    Call @YellowCancel
+  endif
+@End
+
+@OnMidiInput
+  if MIDIChannel = 14 and MIDICommand = 144 and MIDIByte3 > 0 and ((MIDIByte2 >= 32 and MIDIByte2 <= 39) or MIDIByte2 = 15)
+    bpDirty[136] = 0
+  endif
+  // MAJ freezes only movement-owned ramps; explicit resets and recalls keep running.
+  if MIDIChannel = 14 and MIDIByte2 = 31 and (MIDICommand = 144 or MIDICommand = 128)
+    if MIDICommand = 144 and MIDIByte3 > 0
+      if base12Held = 0
+        Call @MajFreezeMoves
+      endif
+      base12Held = 1
+      SendMIDINoteOn 14, 67, 127
+    else
+      base12Held = 0
+      SendMIDINoteOff 14, 67, 0
+    endif
+    Exit
+  endif
+  if MIDICommand = 176 and MIDIChannel = 1 and MIDIByte2 >= 116 and MIDIByte2 <= 118
+    if HostRunning = 1 and MIDIByte3 < 64 and (MIDIByte3 = pchActive or MIDIByte3 = pchQueued)
+      relayReportPch = MIDIByte3
+      relayReport = MIDIByte2
+      if relayReport >= 117 and relayReportPch = pchActive and pchQueued < 0 and autoPch = pchActive
+        autoPosition = 16382
+        Call @AutoPreset
+      endif
+    endif
+    Exit
+  endif
+  if MIDICommand = 224 and MIDIChannel = 0
+    autoPosition = MIDIByte2 + 128 * MIDIByte3
+    Call @AutoPreset
+    Exit
+  endif
+  // An outgoing BEAT PC can explicitly reload the already active song.
+  if MIDICommand = 192 and MIDIChannel = 15
+    if MIDIByte2 < 64
+      if autoPch >= 0 and autoPch <> MIDIByte2
+        Call @CancelAutoCurve
+      endif
+      pchActive = MIDIByte2
+      pchQueued = -1
+      Call @LoadSongPreset
+    endif
+    Exit
+  endif
+  // Private BEAT4 cable: one packet carries the active and queued PCH.
+  if MIDICommand = 224 and MIDIChannel = 15
+    previousActivePch = pchActive
+    relayPreviousQueue = pchQueued
+    pchActive = -1
+    pchQueued = -1
+    if MIDIByte2 < 64
+      pchActive = MIDIByte2
+    endif
+    if MIDIByte3 < 64
+      pchQueued = MIDIByte3
+    endif
+    if autoPch >= 0
+      if pchQueued >= 0 and autoPch <> pchQueued
+        if pchActive = previousActivePch or autoPch <> pchActive
+          Call @CancelAutoCurve
+        endif
+      elseif pchQueued < 0 and autoPch <> pchActive
+        Call @CancelAutoCurve
+        autoOverride = pchActive
+      endif
+    endif
+    if pchActive >= 0 and pchActive <> previousActivePch
+      Call @LoadSongPreset
+    endif
+    if pchQueued <> relayPreviousQueue and relayPreviousQueue >= 0
+      if scenePch = relayPreviousQueue and scenePch <> pchActive
+        scenePch = pchActive
+      endif
+    endif
+    if pchQueued >= 0 and pchQueued <> relayPreviousQueue and pchQueued = relayReportPch
+      relayReportPch = -1
+      relayReport = 0
+    endif
+    Exit
+  endif
+  if MIDIChannel = 14 and MIDIByte2 = 15
+    if MIDICommand = 144 or MIDICommand = 128
+      if MIDICommand = 144 and MIDIByte3 > 0
+        if yellowHeld = 0 and yellowMode < 2
+          yellowHeld = 1
+          yellowPressTicks = 0
+          yellowLong = 0
+        endif
+      elseif yellowHeld = 1
+        yellowHeld = 0
+        if yellowMode = 1
+          if HostRunning = 1
+            yellowMode = 2
+            yellowRampStarted = 0
+            yellowExitBar = HostBar
+          else
+            yellowMode = 3
+            yellowPressTicks = 0
+            Call @YellowStartRamp
+          endif
+        elseif yellowLong = 0
+          Call @YellowEnter
+        endif
+      endif
+      Exit
+    endif
+  endif
+  if MIDIChannel = 14
+    if MIDICommand = 144 or MIDICommand = 128
+      Call @MorphButton
+    elseif MIDICommand = 176
+      if MIDIByte2 = 16
+        Call @MorphFader
+      elseif MIDIByte2 = 19 and base12Held = 0
+        if MIDIByte3 <> previous
+          morphRebase = 1
+        endif
+      endif
+    endif
+  endif
+  if MIDIChannel = 14 and (MIDICommand = 144 or MIDICommand = 128)
+    sceneSlot = -1
+    if MIDIByte2 >= 36 and MIDIByte2 <= 39
+      sceneSlot = MIDIByte2 - 36
+    elseif MIDIByte2 >= 32 and MIDIByte2 <= 35
+      sceneSlot = MIDIByte2 - 28
+    endif
+    if sceneSlot >= 0
+      if MIDICommand = 144 and MIDIByte3 > 0
+        diagPresetTicks = 300
+        Log {PRESET demande }, sceneSlot + 1, { actif }, sceneActive + 1, { A/B ON }, morphEnabled[0], {/}, morphEnabled[1], { tenus }, morphButtons[0], {/}, morphButtons[1]
+        if base12Held = 1 and (sceneSlot = 0 or sceneSlot = 7)
+          sceneHeld = -1
+          if pchActive >= 0
+            Call @SaveLocalPreset
+          else
+            Log {PRESET local refuse : morceau inconnu}, sceneSlot + 1
+          endif
+        elseif morphButtons[0] = 1 or morphButtons[1] = 1
+          sceneHeld = -1
+          for morphSide = 0 to 1
+            if morphButtons[morphSide] = 1
+              morphSlots[morphSide] = sceneSlot
+              morphUsed[morphSide] = 1
+              Log {A/B affectation cote 1=A 2=B }, morphSide + 1, { preset }, sceneSlot + 1, { ON }, morphEnabled[morphSide]
+            endif
+          endfor
+          FillArray morphManualFX, 0, 8
+          morphRebase = 1
+        elseif sceneHeld = -1
+          sceneHeld = sceneSlot
+          scenePressTicks = 0
+        endif
+      elseif sceneHeld = sceneSlot
+        sceneHeld = -1
+        sceneActive = sceneSlot
+        scenePch = pchActive
+        sceneTracking = 1
+        autoOverride = pchActive
+        if pchQueued >= 0
+          autoOverride = pchQueued
+        endif
+        Call @SceneRecall
+        Log {PRESET rappel XONE }, sceneActive + 1
+      endif
+    endif
+  endif
+  // RED note and release go directly to BEAT. M2 owns the host LED.
+  // FX pickup: move from the last emitted level towards the physical target.
+  // Step is a function of controller speed, independent of remaining distance.
+  if MIDICommand = 176 and MIDIChannel = 14 and MIDIByte2 >= 4 and MIDIByte2 <= 11
+    fxIndex = MIDIByte2 - 4
+    fxInputValue = MIDIByte3
+    if fxInputValue <> fxLastPhysical[fxIndex]
+      fxRate = 0.75
+      if fxLastPhysical[fxIndex] >= 0
+        fxElapsed = fxTick - fxLastTick[fxIndex]
+        if fxElapsed < 1
+          fxElapsed = 1
+        endif
+        fxMotion = Abs (fxInputValue - fxLastPhysical[fxIndex])
+        fxRate = 0.75 + 0.4 * (fxMotion / fxElapsed)
+        if fxRate > 3
+          fxRate = 3
+        endif
+      endif
+      if base12Held = 0
+        bpDirty[138 + fxIndex] = 1
+        fxTarget[fxIndex] = fxInputValue
+        fxStep[fxIndex] = fxRate
+        fxGesture[fxIndex] = 1
+        if morphEngaged = 1
+          morphManualFX[fxIndex] = 1
+        endif
+        sceneTracking = 1
+        if manualRecallTicks >= 0 or autoPch >= 0
+          autoGoal[fxIndex] = -1
+        endif
+        if fxKnown[fxIndex] = 1 and fxSent[fxIndex] = fxLastPhysical[fxIndex]
+          fxValue[fxIndex] = fxInputValue
+          fxOutIndex = fxIndex
+          Call @SendFXValue
+        else
+          fxArmed[fxIndex] = 1
+        endif
+      endif
+      fxLastPhysical[fxIndex] = fxInputValue
+      fxLastTick[fxIndex] = fxTick
+    endif
+  endif
+
+  // FX SPOT ramps to the lower bound and retains the physical baseline.
+  if MIDICommand = 144 and MIDIChannel = 14 and MIDIByte3 > 0
+    fxButtonIndex = -1
+    if MIDIByte2 >= 48 and MIDIByte2 <= 51
+      fxButtonIndex = MIDIByte2 - 48
+    endif
+    if MIDIByte2 >= 44 and MIDIByte2 <= 47
+      fxButtonIndex = MIDIByte2 - 40
+    endif
+    if fxButtonIndex >= 0
+      fxGesture[fxButtonIndex] = 0
+      if morphEngaged = 1
+        morphManualFX[fxButtonIndex] = 1
+      endif
+      sceneTracking = 1
+      if autoPch >= 0 or manualRecallTicks >= 0
+        autoGoal[fxButtonIndex] = -1
+      endif
+      bpDirty[138 + fxButtonIndex] = 1
+        fxTarget[fxButtonIndex] = 0
+      fxStep[fxButtonIndex] = 1.5
+      fxArmed[fxButtonIndex] = 1
+      SendMIDINoteOff 14, MIDIByte2, 0
+      SendMIDINoteOn 14, MIDIByte2, 127
+      fxFlashTicks[fxButtonIndex] = 12
+    endif
+  endif
+  // E4: XONE:K2 MIDI channel 15 (Mozaic index 14), CC3.
+  // Each relative encoder step moves BUS FINAL by 1 percentage point.
+  if MIDICommand = 176 and MIDIChannel = 14 and MIDIByte2 = 3 and base12Held = 0
+    busDelta = 0
+    if MIDIByte3 > 0 and MIDIByte3 < 64
+      busDelta = MIDIByte3
+    endif
+    if MIDIByte3 > 64
+      busDelta = MIDIByte3 - 128
+    endif
+    if busDelta <> 0
+      busArmed = 1
+    endif
+    busPercent = busPercent + busDelta
+    if busPercent > 100
+      busPercent = 100
+    endif
+    if busPercent < 0
+      busPercent = 0
+    endif
+  endif
+  // TOP4 press, note 55: reset BUS FINAL to 80%, red LED flash 120 ms.
+  if MIDICommand = 144 and MIDIChannel = 14 and MIDIByte2 = 55 and MIDIByte3 > 0
+    busPercent = 80
+    busArmed = 1
+    SendMIDINoteOff 14, 55, 0
+    SendMIDINoteOn 14, 55, 127
+    top4FlashTicks = 12
+  endif
+  // TOP1 (note 52) flash RED for 120 ms; Circuit filter control is
+  // handled by the separate, isolated E1 Mozaic instance.
+  if MIDICommand = 144 and MIDIChannel = 14 and MIDIByte2 = 52 and MIDIByte3 > 0
+    SendMIDINoteOff 14, 52, 0
+    SendMIDINoteOn 14, 52, 127
+    top1FlashTicks = 12
+  endif
+  if MIDICommand = 176 and MIDIChannel = 14 and MIDIByte2 = 19
+    Call @IncidentFader
+    if initialized = 0 or base12Held = 1
+      previous = MIDIByte3
+      physical = MIDIByte3 / 127
+      initialized = 1
+    else
+      // Compare against the old physical position, before applying this gesture.
+      syncDistance = Abs (physical - mix)
+      if mixArmed = 1 and sceneMixRamp < 0 and syncDistance < 0.00001
+        synced = 1
+      endif
+      delta = (MIDIByte3 - previous) / 127
+      previous = MIDIByte3
+      physical = MIDIByte3 / 127
+      if delta <> 0
+        bpDirty[152] = 1
+        idleTicks = 0
+        if sceneMixRamp >= 0
+          sceneMixRamp = -1
+          morphMix = 0
+          target = mix
+          synced = 0
+        endif
+        sceneTracking = 1
+        mixArmed = 1
+        if manualRecallTicks >= 0 or autoPch >= 0
+          autoGoal[14] = -1
+        endif
+        if synced = 1
+          mix = physical
+          target = physical
+          direction = 0
+          Call @YellowMixOutput
+          Exit
+        endif
+        nextDirection = 1
+        if delta < 0
+          nextDirection = -1
+        endif
+        // Cancel pending movement in the previous direction on reversal.
+        if direction <> 0 and nextDirection <> direction
+          target = mix
+        endif
+        direction = nextDirection
+        target = target + delta
+        if target > 1
+          target = 1
+        endif
+        if target < 0
+          target = 0
+        endif
+        // Small gestures: ~70 ms. Fast gestures: ~30 ms.
+        alpha = 0.1333333333
+        magnitude = Abs delta
+        if magnitude > 0.03
+          alpha = 0.2834686894
+        endif
+      endif
+    endif
+  endif
+@End
+
+@OnTimer
+  if HostRunning = 1 or pchQueued >= 0
+    bpDirty[136] = 0
+  endif
+  Call @BackupTick
+  incTick = incTick + 1
+  if incTick % 100 = 1
+    incKind = 5
+    incValue = 1558
+    Call @IncidentSend
+    Call @SendLocalPresetStatus
+  endif
+  majLedTicks = majLedTicks + 1
+  if majLedTicks >= 50
+    majLedTicks = 0
+    if base12Held = 1
+      SendMIDINoteOn 14, 67, 127
+    else
+      SendMIDINoteOff 14, 67, 0
+    endif
+  endif
+  Call @YellowTimer
+  Call @SceneTick
+  if manualRecallTicks >= 0
+    manualRecallTicks = manualRecallTicks + 1
+    recallRatio = manualRecallTicks / 130
+    Call @ApplyRecallCurve
+    if manualRecallTicks >= 130
+      manualRecallTicks = -1
+    endif
+  endif
+  fxTick = fxTick + 1
+  for fxRampIndex = 0 to 7
+    if fxTarget[fxRampIndex] <> fxValue[fxRampIndex] or fxArmed[fxRampIndex] = 1
+      fxDistance = Abs (fxTarget[fxRampIndex] - fxValue[fxRampIndex])
+      if fxDistance <= fxStep[fxRampIndex]
+        fxValue[fxRampIndex] = fxTarget[fxRampIndex]
+      elseif fxTarget[fxRampIndex] > fxValue[fxRampIndex]
+        fxValue[fxRampIndex] = fxValue[fxRampIndex] + fxStep[fxRampIndex]
+      else
+        fxValue[fxRampIndex] = fxValue[fxRampIndex] - fxStep[fxRampIndex]
+      endif
+      fxOutIndex = fxRampIndex
+      Call @SendFXValue
+    endif
+  endfor
+  // All eight SPOT LED red flashes are independently timed.
+  for fxI = 0 to 7
+    if fxFlashTicks[fxI] > 0
+      fxFlashTicks[fxI] = fxFlashTicks[fxI] - 1
+      if fxFlashTicks[fxI] = 0
+        fxOffNote = 48 + fxI
+        if fxI >= 4
+          fxOffNote = 40 + fxI
+        endif
+        SendMIDINoteOff 14, fxOffNote, 0
+      endif
+    endif
+  endfor
+  if idleTicks < 500
+    idleTicks = idleTicks + 1
+    if idleTicks = 500 and synced = 0
+      direction = 0
+      if sceneMixRamp < 0
+        target = mix
+      endif
+    endif
+  endif
+  if synced = 0
+    // Rejoin the physical position by at most 8% of full travel per second.
+    // Only correct in the same direction as the last non-zero gesture.
+    correction = 0
+    if sceneMixRamp < 0 and initialized = 1 and synced = 0
+      error = physical - target
+      if error * direction > 0
+        correction = error
+        if correction > 0.0008
+          correction = 0.0008
+        endif
+        if correction < -0.0008
+          correction = -0.0008
+        endif
+      endif
+    endif
+    target = target + correction
+    wetPreviousMix = mix
+    if sceneMixRamp >= 0
+      sceneMixDelta = sceneMixRamp - mix
+      sceneMixDistance = Abs sceneMixDelta
+      mixStep = 0.012
+      if morphMix = 1
+        mixStep = morphRate / 127
+      endif
+      if sceneMixDistance <= mixStep
+        mix = sceneMixRamp
+      elseif sceneMixDelta > 0
+        mix = mix + mixStep
+      else
+        mix = mix - mixStep
+      endif
+    else
+      wetAlpha = alpha
+      if direction > 0 and mix < 0.2
+        if wetAlpha < 0.2834686894
+          wetAlpha = 0.2834686894
+        endif
+      endif
+      mix = mix + (target - mix) * wetAlpha
+    endif
+    remaining = target - mix
+    absoluteRemaining = Abs remaining
+    if sceneMixRamp < 0 and absoluteRemaining < 0.00001
+      mix = target
+    endif
+    // Bound the WET pitch-bend step near zero. DRY follows the same applied mix.
+    if mix <> wetPreviousMix
+      if wetCachedMix = wetPreviousMix
+        wetPreviousPB = wetCachedPB
+      else
+        wetPreviousPB = (Sqrt wetPreviousMix) * 16383
+      endif
+      wetProposedPB = (Sqrt mix) * 16383
+      wetCachedMix = mix
+      wetCachedPB = wetProposedPB
+      wetFloorPB = wetPreviousPB
+      if wetProposedPB < wetFloorPB
+        wetFloorPB = wetProposedPB
+      endif
+      wetMaxStep = 192 + wetFloorPB * 0.24
+      wetStep = wetProposedPB - wetPreviousPB
+      // Keep a finite rise time in the first fifth of the WET range.
+      if wetStep > 0 and wetPreviousMix < 0.2 and wetMaxStep < 900
+        wetMaxStep = 900
+      endif
+      if (Abs wetStep) > wetMaxStep
+        wetLimitedPB = (wetPreviousPB + (Clip wetStep, -wetMaxStep, wetMaxStep)) / 16383
+        mix = wetLimitedPB * wetLimitedPB
+      endif
+    endif
+    if sceneMixRamp >= 0 and mix = sceneMixRamp
+      sceneMixRamp = -1
+      target = mix
+      direction = 0
+    endif
+    // A known aligned position stays in direct mode until the mix is changed.
+    syncError = physical - mix
+    syncDistance = Abs syncError
+    if sceneMixRamp < 0 and mixArmed = 1 and initialized = 1 and syncDistance < 0.00001
+      synced = 1
+      target = physical
+    endif
+  endif
+  // TOP4 flash: timer period 10 ms, 12 ticks = 120 ms.
+  if top4FlashTicks > 0
+    top4FlashTicks = top4FlashTicks - 1
+    if top4FlashTicks = 0
+      SendMIDINoteOff 14, 55, 0
+    endif
+  endif
+  // TOP1 red pulse for the dedicated Circuit master filter reset.
+  if top1FlashTicks > 0
+    top1FlashTicks = top1FlashTicks - 1
+    if top1FlashTicks = 0
+      SendMIDINoteOff 14, 52, 0
+    endif
+  endif
+  Call @SoloLED
+  Call @YellowMixOutput
+@End
+
+@SendFXValue
+  fxQuantized = Round fxValue[fxOutIndex]
+  fxArmed[fxOutIndex] = 0
+  if fxKnown[fxOutIndex] = 0 or fxQuantized <> fxSent[fxOutIndex]
+    SendMIDICC 10, 80 + fxOutIndex, fxQuantized
+    fxSent[fxOutIndex] = fxQuantized
+    fxKnown[fxOutIndex] = 1
+    sceneCompareDirty = 1
+  endif
+@End
+
+@YellowMixOutput
+  // BUS FINAL output = independent internal Pitch Bend on MIDI channel 12.
+  // No smoothing or pickup: 1% exactly per relative step, clamped [0,100].
+  // Apply the same tentative AUM square-law calibration as DRY/WET.
+  if busArmed = 1 and busPercent <> outputBusPercent
+    outputBusPercent = busPercent
+    busOut = Round ((Sqrt (busPercent / 100)) * 16383)
+    if busOut <> lastBus
+      SendMIDIPitchbend 11, busOut
+      lastBus = busOut
+    endif
+  endif
+  if mixArmed = 0 or mix = outputMix
+    Exit
+  endif
+  outputMix = mix
+  // 14-bit paired outputs: exact linear gain law assuming AUM square taper.
+  // AUM mapping max is 0.707106769; taper requires on-device calibration.
+  dryOut = Round ((Sqrt (1 - 0.6 * mix)) * 16383)
+  if wetCachedMix <> mix
+    wetCachedPB = (Sqrt mix) * 16383
+    wetCachedMix = mix
+  endif
+  wetOut = Round wetCachedPB
+  if mixArmed = 1 and dryOut <> lastDry
+    SendMIDIPitchbend 12, dryOut
+    lastDry = dryOut
+  endif
+  if mixArmed = 1 and wetOut <> lastWet
+    SendMIDIPitchbend 13, wetOut
+    Call @IncidentWet
+    lastWet = wetOut
+  endif
+@End
+
+@LoadSongPreset
+  bpDirty[136] = 0
+  if HostRunning = 0 and pchQueued < 0 and localHas1[pchActive] = 0
+    bpDirty[136] = pchActive + 1
+    bpDirty[137] = GLOBAL96
+    // Slots 138..145 FX, 152 DRY/WET. Clear only on a new pending SONG.
+    for sc = 0 to 14
+      bpDirty[138 + sc] = 0
+    endfor
+  endif
+  // Invalidate a previous stopped recall, including a SONG with no LOCAL1.
+  if HostRunning = 0 or GLOBAL95 >= 128
+    GLOBAL95 = -1
+  endif
+  Call @YellowCancel
+  FillArray morphManualFX, 0, 8
+  morphSlots[0] = 0
+  morphSlots[1] = 7
+  FillArray morphEnabled, 0, 2
+  FillArray morphButtons, 0, 2
+  FillArray morphUsed, 0, 2
+  morphFader = -1
+  morphEngaged = 0
+  morphDirection = 0
+  morphRebase = 1
+  morphMix = 0
+  sceneMixRamp = -1
+  manualRecallTicks = -1
+  sceneHeld = -1
+  SendMIDINoteOff 14, 24, 0
+  SendMIDINoteOff 14, 27, 0
+  scenePch = pchActive
+  autoOverride = pchActive
+  Log {MORCEAU PCH }, pchActive, { PRESET1 local }, localHas1[pchActive], { PRESET8 local }, localHas8[pchActive]
+  if localHas1[pchActive] = 1
+    sceneActive = 0
+    // An in-flight QUEUE curve already owns these FX.
+    if HostRunning = 1 and autoPch = pchActive
+      autoOverride = -1
+    else
+      Call @CaptureRecallCurve
+      recallRatio = 1
+      Call @ApplyRecallCurve
+      if HostRunning = 0
+        Call @CommitStoppedLocal
+      endif
+    endif
+  endif
+@End
+
+// M2 owns XONE preset memory and LEDs.
+@AutoPreset
+  if autoPosition = 16383
+    if autoPch >= 0 and autoLast < 16382
+      Call @CancelAutoCurve
+    endif
+    autoPch = -1
+    autoLast = -1
+    autoOverride = pchActive
+    Exit
+  endif
+  autoTargetPch = pchActive
+  if pchQueued >= 0
+    autoTargetPch = pchQueued
+  endif
+  // A manual recall owns the sound until a different PCH is requested.
+  if autoTargetPch < 0 or autoTargetPch = autoOverride or HostRunning = 0
+    Exit
+  endif
+  if localHas1[autoTargetPch] = 0
+    Call @CancelAutoCurve
+    Exit
+  endif
+  relayFading = 0
+  if pchQueued < 0 and relayReportPch = autoTargetPch
+    if relayReport = 116
+      relayFading = 1
+    elseif relayReport >= 117
+      autoPosition = 16382
+    endif
+  endif
+  // Keep the terminal point for actual RELAY completion.
+  if relayFading = 1 and autoPosition >= 16382
+    autoPosition = 16381
+  endif
+  if autoTargetPch = autoPch and autoPosition = autoLast
+    Exit
+  endif
+  if autoTargetPch <> autoPch
+    autoPch = autoTargetPch
+    autoLast = -1
+    autoOverride = -1
+    sceneActive = 0
+    scenePch = autoPch
+    manualRecallTicks = -1
+    Call @CaptureRecallCurve
+    autoOrigin[15] = 0
+  elseif autoPosition < autoLast
+    Call @RebaseAutoCurve
+  endif
+  autoLast = autoPosition
+  recallRatio = (autoPosition - autoOrigin[15]) / (16382 - autoOrigin[15])
+  Call @ApplyRecallCurve
+@End
+
+@CaptureRecallCurve
+  filterSlot = sceneActive
+  filterProject = scenePch
+  Call @FilterReference
+  filterOrigin = GLOBAL94
+  filterGoal = filterReference
+  filterRecallGesture = GLOBAL96
+  morphEngaged = 0
+  morphDirection = 0
+  morphRebase = 0
+  morphMix = 0
+  if bpDirty[136] <> -1 or bpDirty[152] = 0
+    sceneMixRamp = -1
+    synced = 0
+    direction = 0
+  endif
+  sceneTracking = 1
+  for sc = 0 to 14
+    sceneCell = sceneActive * 15 + sc
+    sceneRef = -1
+    if sc < 8 or sc = 14
+      Call @SceneReference
+    endif
+    autoGoal[sc] = sceneRef
+    if sc < 8
+      autoOrigin[sc] = fxSent[sc]
+    elseif sc < 14
+      autoOrigin[sc] = sceneRemote[sc - 8]
+    else
+      autoOrigin[sc] = Round (mix * 16383)
+    endif
+    if autoOrigin[sc] < 0
+      autoOrigin[sc] = 0
+    endif
+  endfor
+@End
+
+@ApplyRecallCurve
+  autoRatio = recallRatio * recallRatio * (3 - 2 * recallRatio)
+  if filterGoal >= 0 and filterRecallGesture = GLOBAL96
+    GLOBAL95 = Round (filterOrigin + (filterGoal - filterOrigin) * autoRatio)
+  endif
+  for autoIndex = 0 to 14
+    autoValue[autoIndex] = -1
+    if autoGoal[autoIndex] >= 0 and (autoIndex < 8 or autoIndex = 14)
+      autoValue[autoIndex] = autoOrigin[autoIndex] + (autoGoal[autoIndex] - autoOrigin[autoIndex]) * autoRatio
+      if autoIndex < 8
+        fxTarget[autoIndex] = autoValue[autoIndex]
+        fxStep[autoIndex] = 127
+        fxGesture[autoIndex] = 0
+        fxArmed[autoIndex] = 1
+      elseif autoIndex = 14
+        incMode = 2
+        if mix <> autoValue[14] / 16383
+          synced = 0
+        endif
+        mix = autoValue[14] / 16383
+        target = mix
+        mixArmed = 1
+      endif
+    endif
+  endfor
+@End
+
+@SceneReference
+  sceneRef = sceneSaved[sceneCell]
+  sceneHasReference = sceneExists[sceneActive]
+  if scenePch >= 0
+    if sceneActive = 0 and localHas1[scenePch] = 1
+      sceneHasReference = 1
+      sceneRef = localPreset1[scenePch * 15 + sc]
+    elseif sceneActive = 7 and localHas8[scenePch] = 1
+      sceneHasReference = 1
+      sceneRef = localPreset8[scenePch * 15 + sc]
+    endif
+  endif
+  if sceneHasReference = 0
+    sceneRef = 0
+  endif
+@End
+
+@SceneRecall
+  // Q38: an empty slot has no target; keep LIVE unchanged.
+  sceneRecallKnown = sceneExists[sceneActive]
+  if scenePch >= 0
+    if sceneActive = 0 and localHas1[scenePch] = 1
+      sceneRecallKnown = 1
+    elseif sceneActive = 7 and localHas8[scenePch] = 1
+      sceneRecallKnown = 1
+    endif
+  endif
+  if sceneRecallKnown = 0
+    Exit
+  endif
+  FillArray morphManualFX, 0, 8
+  Call @CaptureRecallCurve
+  // 130 steps at the existing 10 ms timer. Restart from emitted levels.
+  manualRecallTicks = 0
+@End
+
+
+@SceneBeginSave
+  manualRecallTicks = -1
+  morphEngaged = 0
+  morphDirection = 0
+  morphRebase = 0
+  morphMix = 0
+  sceneActive = sceneHeld
+  sceneHeld = -1
+  for sc = 0 to 7
+    fxValue[sc] = fxSent[sc]
+    fxTarget[sc] = fxSent[sc]
+    fxGesture[sc] = 0
+    fxArmed[sc] = 0
+    sceneCapture[sc] = -1
+    if fxKnown[sc] = 1
+      sceneCapture[sc] = fxSent[sc]
+    endif
+  endfor
+  sceneCapture[14] = -1
+  if mixArmed = 1
+    sceneCapture[14] = Round (mix * 16383)
+  endif
+  sceneMixRamp = -1
+  morphMix = 0
+  target = mix
+  direction = 0
+  synced = 0
+  sceneTracking = 1
+  scenePch = -1
+  sceneExists[sceneActive] = 1
+  sceneCompareDirty = 1
+  filterScene[sceneActive] = GLOBAL94
+  bpDirty[sceneActive] = 1
+  sceneOffset = sceneActive * 15
+  for sc = 0 to 14
+    sceneCell = sceneOffset + sc
+    if sc >= 8 and sc < 14
+      sceneCapture[sc] = -1
+    endif
+    sceneSaved[sceneCell] = sceneCapture[sc]
+    sceneCurrent[sceneCell] = sceneCapture[sc]
+  endfor
+  Log {PRESET sauvegarde globale XONE }, sceneActive + 1
+@End
+
+@SceneTick
+  morphTick = morphTick + 1
+  morphBlink = (morphBlink + 1) % 40
+  if sceneHeld >= 0
+    scenePressTicks = scenePressTicks + 1
+    if scenePressTicks >= 25
+      Call @SceneBeginSave
+    endif
+  endif
+  sceneState = GLOBAL80
+  if sceneState > 0 and sceneState <> sceneStateBase and sceneState % 2 = 0
+    sceneGestureRx = GLOBAL88
+    sceneIncoming[0] = GLOBAL82
+    sceneIncoming[1] = GLOBAL83
+    sceneIncoming[2] = GLOBAL84
+    sceneIncoming[3] = GLOBAL85
+    sceneIncoming[4] = GLOBAL86
+    sceneIncoming[5] = GLOBAL87
+    morphIncomingPch = GLOBAL59 - 1
+    morphInitIncoming[0] = GLOBAL66
+    morphInitIncoming[1] = GLOBAL67
+    morphInitIncoming[2] = GLOBAL68
+    morphInitIncoming[3] = GLOBAL69
+    morphInitIncoming[4] = GLOBAL79
+    morphInitIncoming[5] = GLOBAL89
+    if sceneState = GLOBAL80
+      morphInitPch = morphIncomingPch
+      CopyArray morphInitIncoming, morphCircuitInit, 6
+      sceneStateBase = sceneState
+      CopyArray sceneIncoming, sceneRemote, 6
+      if sceneGestureRx <> sceneGestureSeen
+        sceneGestureSeen = sceneGestureRx
+        sceneTracking = 1
+      endif
+    endif
+  endif
+  if diagPresetTicks > 0
+    diagPresetTicks = diagPresetTicks - 1
+    if diagPresetTicks = 0
+      diagPresetTicks = -1
+      diagPresetMismatch = 0
+    endif
+  endif
+  sceneCompareMix = -1
+  if mixArmed = 1
+    sceneCompareMix = Round (mix * 16383)
+  endif
+  if sceneCompareDirty = 1 or sceneCompareMix <> comparedMix or sceneActive <> comparedScene or scenePch <> comparedPch or GLOBAL94 <> comparedFilter or sceneTracking <> comparedTracking or diagPresetTicks = -1
+    sceneCompareDirty = 0
+    comparedMix = sceneCompareMix
+    comparedScene = sceneActive
+    comparedPch = scenePch
+    comparedFilter = GLOBAL94
+    comparedTracking = sceneTracking
+    sceneOffset = sceneActive * 15
+    sceneNear = 1
+    sceneCompared = 0
+    for sc = 0 to 14
+      if sc < 8 or sc = 14
+        sceneCell = sceneOffset + sc
+        if sc < 8
+          sceneLive = -1
+          if fxKnown[sc] = 1
+            sceneLive = fxSent[sc]
+          endif
+        else
+          sceneLive = sceneCompareMix
+        endif
+        if sceneTracking = 1 and sceneLive >= 0
+          sceneCurrent[sceneCell] = sceneLive
+        endif
+        Call @SceneReference
+        sceneActiveAvailable = sceneHasReference
+        if sceneRef >= 0 and sceneLive >= 0
+          sceneCompared = sceneCompared + 1
+        endif
+        if sceneRef >= 0 and sceneLive <> sceneRef
+          sceneNear = 0
+          if diagPresetTicks = -1 and diagPresetMismatch = 0
+            diagPresetMismatch = 1
+            Log {PRESET ecart XONE index }, sc, { attendu }, sceneRef, { applique }, sceneLive
+          endif
+        endif
+      endif
+    endfor
+    if sceneHasReference = 1
+      filterSlot = sceneActive
+      filterProject = scenePch
+      Call @FilterReference
+      if filterReference <> GLOBAL94
+        sceneNear = 0
+      endif
+    endif
+    if sceneCompared = 0
+      sceneNear = 0
+    endif
+  endif
+  if diagPresetTicks = -1
+    Log {PRESET bilan XONE actif }, sceneActive + 1, { conforme }, sceneNear, { LED derniere couleur }, sceneShown[sceneActive]
+    diagPresetTicks = 0
+  endif
+  sceneLedTicks = sceneLedTicks + 1
+  if sceneLedTicks >= 50
+    sceneLedTicks = 0
+    for morphSide = 0 to 1
+      morphLED = 24 + morphSide * 3
+      if morphEnabled[morphSide] = 1
+        SendMIDINoteOn 14, morphLED, 127
+      else
+        SendMIDINoteOff 14, morphLED, 0
+      endif
+    endfor
+  endif
+  for sc = 0 to 7
+    sceneAvailable = sceneExists[sc]
+    if pchActive >= 0
+      if sc = 0 and localHas1[pchActive] = 1
+        sceneAvailable = 1
+      elseif sc = 7 and localHas8[pchActive] = 1
+        sceneAvailable = 1
+      endif
+    endif
+    if sc = sceneActive
+      sceneAvailable = sceneActiveAvailable
+    endif
+    // Empty preset slots stay dark.
+    sceneColour = -1
+    if sceneAvailable = 1
+      sceneColour = 72
+      if sc = sceneActive
+        sceneColour = 36
+        if sceneNear = 1
+          sceneColour = 0
+        endif
+      endif
+      for morphSide = 0 to 1
+        if morphButtons[morphSide] = 1 and morphSlots[morphSide] = sc
+          sceneColour = -1
+          if morphBlink < 20
+            sceneColour = 0
+          endif
+        endif
+      endfor
+    endif
+    if sceneShown[sc] <> sceneColour or sceneLedTicks = 0
+      Call @PresetLEDNote
+      if sceneShown[sc] >= 0 and sceneShown[sc] <> sceneColour
+        SendMIDINoteOff 14, sceneNote + sceneShown[sc], 0
+      endif
+      if sceneColour >= 0
+        SendMIDINoteOn 14, sceneNote + sceneColour, 127
+        if sc = sceneActive and sceneShown[sc] <> sceneColour
+          Log {PRESET LED active }, sc + 1, { note }, sceneNote + sceneColour, { couleur 0 rouge 36 ambre 72 vert }, sceneColour
+        endif
+      endif
+      sceneShown[sc] = sceneColour
+    endif
+  endfor
+@End
+
+@PresetLEDNote
+  sceneNote = 36 + sc
+  if sc >= 4
+    sceneNote = 28 + sc
+  endif
+@End
+
+@MorphButton
+  morphButton = -1
+  if MIDIByte2 = 24
+    morphButton = 0
+  elseif MIDIByte2 = 27
+    morphButton = 1
+  endif
+  if morphButton >= 0
+    if MIDICommand = 144 and MIDIByte3 > 0
+      if morphButtons[morphButton] = 0
+        morphButtons[morphButton] = 1
+        morphUsed[morphButton] = 0
+      endif
+    elseif morphButtons[morphButton] = 1
+      morphButtons[morphButton] = 0
+      if morphUsed[morphButton] = 0
+        morphEnabled[morphButton] = 1 - morphEnabled[morphButton]
+        Log {A/B cote 1=A 2=B }, morphButton + 1, { ON }, morphEnabled[morphButton], { preset }, morphSlots[morphButton] + 1
+        morphRebase = 1
+        if morphEnabled[morphButton] = 1
+          SendMIDINoteOn 14, MIDIByte2, 127
+        else
+          SendMIDINoteOff 14, MIDIByte2, 0
+        endif
+      endif
+    endif
+  endif
+@End
+
+@MorphFader
+  morphPrevious = morphFader
+  morphFader = MIDIByte3
+  morphElapsed = morphTick - morphLastTick
+  morphLastTick = morphTick
+  if morphPrevious >= 0 and morphPrevious <> morphFader and base12Held = 0
+    if morphElapsed < 1
+      morphElapsed = 1
+    endif
+    morphSpeed = Abs (morphFader - morphPrevious)
+    morphRate = 0.75 + 0.4 * (morphSpeed / morphElapsed)
+    if morphRate > 3
+      morphRate = 3
+    endif
+    morphNext = 0
+    if morphFader > morphPrevious
+      morphNext = 1
+    endif
+    // A new direction recaptures the levels reached, including FX taken by hand.
+    if morphDirection >= 0 and morphDirection <> morphNext
+      FillArray morphManualFX, 0, 8
+    endif
+    if morphRebase = 1 or morphDirection <> morphNext or morphEngaged = 0
+      Call @MorphStart
+    endif
+    if morphEngaged = 1 and morphDirection = morphNext
+      Call @MorphTargets
+    endif
+  endif
+@End
+
+@MorphStart
+  if morphEnabled[morphNext] = 1 or morphEngaged = 1
+    filterMorphOrigin = GLOBAL94
+    filterMorphGesture = GLOBAL96
+    if morphEngaged = 0 or morphRebase = 1
+      filterMorphHome = filterMorphOrigin
+    endif
+    if morphEnabled[morphNext] = 1
+      filterSlot = morphSlots[morphNext]
+      filterProject = pchActive
+      Call @FilterReference
+      filterMorphGoal = filterReference
+      if filterMorphGoal < 0
+        filterMorphGoal = filterMorphOrigin
+      endif
+    else
+      filterMorphGoal = filterMorphHome
+    endif
+    for sc = 0 to 14
+      if sc < 8 or sc = 14
+        if sc < 8
+          morphValue = fxSent[sc]
+        else
+          morphValue = Round (mix * 16383)
+        endif
+        morphOrigin[sc] = morphValue
+        if morphEngaged = 0 or morphRebase = 1
+          morphHome[sc] = morphValue
+        endif
+        if morphEnabled[morphNext] = 1
+          morphPreset = morphSlots[morphNext]
+          morphCell = morphPreset * 15 + sc
+          morphValue = -1
+          if pchActive >= 0
+            if morphPreset = 0 and localHas1[pchActive] = 1
+              morphValue = localPreset1[pchActive * 15 + sc]
+            elseif morphPreset = 7 and localHas8[pchActive] = 1
+              morphValue = localPreset8[pchActive * 15 + sc]
+            endif
+          endif
+          if morphValue < 0
+            morphValue = sceneSaved[morphCell]
+          endif
+          if morphValue < 0
+            morphValue = morphOrigin[sc]
+          endif
+        else
+          morphValue = morphHome[sc]
+        endif
+        morphDestination[sc] = morphValue
+      endif
+    endfor
+    morphStartCC = morphPrevious
+    morphEndCC = 127 * morphNext
+    morphDirection = morphNext
+    morphEngaged = 1
+  endif
+  morphRebase = 0
+@End
+
+@MorphTargets
+  bpDirty[136] = 0
+  manualRecallTicks = -1
+  if morphEndCC <> morphStartCC
+    morphRatio = (morphFader - morphStartCC) / (morphEndCC - morphStartCC)
+    if filterMorphGesture = GLOBAL96
+      // FADER1 takes the filter away from the automatic QUEUE curve.
+      filterRecallGesture = -1
+      GLOBAL95 = Round (filterMorphOrigin + (filterMorphGoal - filterMorphOrigin) * morphRatio)
+    endif
+    for sc = 0 to 14
+      if sc < 8 or sc = 14
+        morphOutput[sc] = morphOrigin[sc] + (morphDestination[sc] - morphOrigin[sc]) * morphRatio
+      endif
+      if sc < 8 and morphManualFX[sc] = 0
+        autoGoal[sc] = -1
+        fxTarget[sc] = morphOutput[sc]
+        fxStep[sc] = morphRate
+        fxGesture[sc] = 1
+        fxArmed[sc] = 1
+      endif
+    endfor
+    sceneTracking = 1
+    incMode = 3
+    autoGoal[14] = -1
+    sceneMixRamp = morphOutput[14] / 16383
+    mixArmed = 1
+    morphMix = 1
+    target = mix
+    direction = 0
+    synced = 0
+    if morphFader = morphEndCC and morphEnabled[morphNext] = 0
+      morphEngaged = 0
+    endif
+  endif
+@End
+
+// AUM provides the bar boundary. The existing timer predicts the short lead-in.
+@OnNewBar
+  yellowClock = 1
+  yellowElapsed = 0
+  if yellowMode = 2 and HostBar <> yellowExitBar
+    if HostRunning = 1 and GLOBAL92 <> HostBar
+      if yellowRampStarted = 0
+        Call @YellowStartRamp
+      endif
+      yellowProgress = 1
+      Call @YellowApply
+      sceneActive = yellowPreset
+      scenePch = yellowPresetPch
+    else
+      GLOBAL91 = -2
+    endif
+    yellowMode = 0
+    Call @YellowLED
+  endif
+@End
+
+@YellowTimer
+  if yellowHeld = 1 and yellowLong = 0
+    yellowPressTicks = yellowPressTicks + 1
+    if yellowPressTicks >= 50
+      yellowLong = 1
+      if yellowMode = 0
+        Call @YellowEnter
+      endif
+    endif
+  endif
+  if yellowMode = 3
+    yellowPressTicks = yellowPressTicks + 1
+    yellowX = yellowPressTicks / 20
+    if yellowX > 1
+      yellowX = 1
+    endif
+    yellowProgress = yellowX * yellowX * (3 - 2 * yellowX)
+    Call @YellowApply
+    if yellowX >= 1
+      sceneActive = yellowPreset
+      scenePch = yellowPresetPch
+      yellowMode = 0
+    endif
+    Call @YellowLED
+    Exit
+  endif
+  if HostRunning = 1 and yellowClock = 1 and HostTempo > 0
+    yellowElapsed = yellowElapsed + HostTempo / 6000
+    if yellowMode = 2 and HostBar = yellowExitBar
+      yellowRemaining = HostBeatsPerMeasure - yellowElapsed
+      if yellowRemaining <= 0.2 and GLOBAL92 <> HostBar + 1
+        if yellowRampStarted = 0
+          Call @YellowStartRamp
+          yellowLead = Max yellowRemaining, 0.001
+        endif
+        yellowX = Clip (1 - yellowRemaining / yellowLead), 0, 0.999
+        yellowProgress = yellowX * yellowX * (3 - 2 * yellowX)
+        Call @YellowApply
+      endif
+    endif
+  endif
+  Call @YellowLED
+@End
+
+@YellowCancel
+  yellowMode = 0
+  yellowHeld = 0
+  yellowRampStarted = 0
+  GLOBAL91 = -2
+  Call @YellowLED
+@End
+
+@YellowEnter
+  yellowMode = 1
+  yellowPreset = sceneActive
+  yellowPresetPch = scenePch
+  CopyArray fxSent, yellowSavedFX, 8
+  CopyArray fxKnown, yellowSavedFXKnown, 8
+  yellowSavedMix = mix
+  yellowSavedBus = busPercent
+  yellowSavedMixKnown = mixArmed
+  yellowSavedBusKnown = busArmed
+  yellowSerial = yellowSerial + 1
+  GLOBAL91 = -1
+  GLOBAL90 = yellowSerial
+  Call @YellowLED
+@End
+
+
+@YellowStartRamp
+  manualRecallTicks = -1
+  yellowRampStarted = 1
+  CopyArray fxSent, yellowFromFX, 8
+  yellowFromMix = mix
+  yellowFromBus = busPercent
+  Log {YELLOW MIX PRE BEAT}, HostBar
+@End
+
+@YellowApply
+  morphEngaged = 0
+  sceneMixRamp = -1
+  direction = 0
+  for yellowIndex = 0 to 7
+    if yellowSavedFXKnown[yellowIndex] = 1 and fxKnown[yellowIndex] = 1
+      yellowValue = yellowFromFX[yellowIndex] + yellowProgress * (yellowSavedFX[yellowIndex] - yellowFromFX[yellowIndex])
+      fxTarget[yellowIndex] = yellowValue
+      fxValue[yellowIndex] = yellowValue
+      fxArmed[yellowIndex] = 0
+      fxGesture[yellowIndex] = 0
+      yellowCC = Round yellowValue
+      if yellowCC <> fxSent[yellowIndex]
+        SendMIDICC 10, 80 + yellowIndex, yellowCC
+        fxSent[yellowIndex] = yellowCC
+        sceneCompareDirty = 1
+      endif
+    endif
+  endfor
+  if yellowSavedMixKnown = 1
+    incMode = 4
+    synced = 0
+    mix = yellowFromMix + yellowProgress * (yellowSavedMix - yellowFromMix)
+    target = mix
+  endif
+  if yellowSavedBusKnown = 1
+    busPercent = yellowFromBus + yellowProgress * (yellowSavedBus - yellowFromBus)
+  endif
+  Call @YellowMixOutput
+  GLOBAL91 = yellowProgress
+@End
+
+@YellowLED
+  yellowLedWanted = 0
+  if yellowMode = 1
+    yellowLedWanted = 1
+  elseif yellowMode = 2 or yellowMode = 3
+    if morphTick % 24 < 12
+      yellowLedWanted = 1
+    endif
+  endif
+  if yellowLedWanted <> yellowLed
+    yellowLed = yellowLedWanted
+    if yellowLed = 1
+      SendMIDINoteOn 14, 19, 127
+    else
+      SendMIDINoteOff 14, 19, 0
+    endif
+  endif
+@End
+
+
+
+@SaveLocalPreset
+  localKnown = 0
+  for localCell = 0 to 14
+    localValue = -1
+    if localCell < 8
+      if fxKnown[localCell] = 1
+        localValue = fxSent[localCell]
+      endif
+    elseif localCell = 14 and mixArmed = 1
+      localValue = Round (mix * 16383)
+    endif
+    if localValue >= 0
+      localKnown = localKnown + 1
+      if sceneSlot = 0
+        localPreset1[pchActive * 15 + localCell] = localValue
+      else
+        localPreset8[pchActive * 15 + localCell] = localValue
+      endif
+    endif
+  endfor
+  if localKnown = 0
+    Log {PRESET local refuse : aucun FX ou mix connu}, sceneSlot + 1, { PCH }, pchActive
+    Exit
+  endif
+  if sceneSlot = 0
+    localHas1[pchActive] = 1
+    bpDirty[8 + pchActive] = 1
+    filterLocal1[pchActive] = GLOBAL94
+  else
+    localHas8[pchActive] = 1
+    bpDirty[72 + pchActive] = 1
+    filterLocal8[pchActive] = GLOBAL94
+  endif
+  Call @SendLocalPresetStatus
+  Log {PRESET local enregistre }, sceneSlot + 1, { PCH }, pchActive, { valeurs connues }, localKnown
+  sceneCompareDirty = 1
+  if sceneActive = sceneSlot and (scenePch < 0 or scenePch = pchActive)
+    scenePch = pchActive
+  endif
+@End
+
+@IncidentFader
+  if base12Held = 0 and initialized = 1 and MIDIByte3 <> previous
+    incMode = 1
+  endif
+  Call @IncidentSendMode
+  if incTick - traceFaderTick >= 5
+    traceFaderTick = incTick
+    incKind = 1
+    incValue = MIDIByte3
+    Call @IncidentSend
+  endif
+  if incCC >= 0 and base12Held = 0
+    if MIDIByte3 < incCC
+      if incTick - incUpTick <= 10 and incTick - incAlertTick >= 50
+        incKind = 3
+        incValue = incCC
+        Call @IncidentSend
+        incAlertTick = incTick
+      endif
+      incDownTick = incTick
+      incUpTick = -100
+    elseif MIDIByte3 > incCC
+      incUpTick = -100
+      if MIDIByte3 - incCC = 1 and incTick - incDownTick <= 10
+        incUpTick = incTick
+      endif
+    endif
+  endif
+  incCC = MIDIByte3
+@End
+
+@IncidentWet
+  Call @IncidentSendMode
+  if incTick - traceWetTick >= 5
+    traceWetTick = incTick
+    incKind = 2
+    incValue = wetOut
+    Call @IncidentSend
+  endif
+  if incMode = 1 and direction < 0 and lastWet >= 0 and wetOut > lastWet
+    if incTick - incDownTick <= 50 and incTick - incAlertTick >= 50
+      incKind = 4
+      incValue = wetOut
+      Call @IncidentSend
+      incAlertTick = incTick
+    endif
+  endif
+@End
+
+@IncidentSendMode
+  if incMode <> incLastMode
+    incKind = 6
+    incValue = incMode
+    Call @IncidentSend
+    incLastMode = incMode
+  endif
+@End
+
+@IncidentSend
+  incPacket[4] = incKind
+  incPacket[5] = incValue % 128
+  incPacket[6] = (incValue - incPacket[5]) / 128
+  SendSysex incPacket, 7
+@End
+
+@SoloLED
+  soloLedWanted = GLOBAL58
+  if soloLedWanted <> soloLedShown
+    if soloLedShown > 0
+      soloLedNote = 40 + (soloLedShown - 1) % 4
+      if soloLedShown > 4
+        soloLedNote = soloLedNote + 36
+      endif
+      SendMIDINoteOff 14, soloLedNote, 0
+    endif
+    soloLedShown = soloLedWanted
+  elseif sceneLedTicks <> 0
+    Exit
+  endif
+  if soloLedShown > 0
+    soloLedNote = 40 + (soloLedShown - 1) % 4
+    if soloLedShown > 4
+      soloLedNote = soloLedNote + 36
+    endif
+    SendMIDINoteOn 14, soloLedNote, 127
+  endif
+@End
+
+// One private SysEx snapshot of the two local flags for all Circuit PCHs.
+@SendLocalPresetStatus
+  for presetStatusGroup = 0 to 21
+    presetStatusBits = 0
+    presetStatusWeight = 1
+    for presetStatusPair = 0 to 2
+      presetStatusPch = presetStatusGroup * 3 + presetStatusPair
+      if presetStatusPch < 64
+        presetStatusBits = presetStatusBits + presetStatusWeight * (localHas1[presetStatusPch] + 2 * localHas8[presetStatusPch])
+      endif
+      presetStatusWeight = presetStatusWeight * 4
+    endfor
+    presetStatusPacket[4 + presetStatusGroup] = presetStatusBits
+  endfor
+  SendSysex presetStatusPacket, 26
+@End
+
+@FilterReference
+  filterReference = -1
+  if sceneExists[filterSlot] = 1
+    filterReference = filterScene[filterSlot]
+  endif
+  if filterProject >= 0
+    if filterSlot = 0 and localHas1[filterProject] = 1
+      filterReference = filterLocal1[filterProject]
+    elseif filterSlot = 7 and localHas8[filterProject] = 1
+      filterReference = filterLocal8[filterProject]
+    endif
+  endif
+@End
+
+// GLOBAL0: 0 idle, 1 read, 2 write, 3 found, 4 absent, 5 written.
+// GLOBAL1 holds the record number; GLOBAL3..18 hold its values.
+@BackupTick
+  if bpPending > 0
+    bpReply = GLOBAL0
+    if bpReply = 3 or bpReply = 4 or bpReply = 5
+      bpTimeout = 0
+      if bpPending = 1
+        Call @BackupReadReply
+      endif
+      GLOBAL0 = 0
+      bpPending = 0
+    else
+      bpWait = bpWait + 1
+      if bpWait >= 100
+        if bpPending = 1
+          bpReply = 4
+          Call @BackupReadReply
+        else
+          bpDirty[bpRecord] = 1
+        endif
+        GLOBAL0 = 0
+        bpPending = 0
+        bpTimeout = 1
+      endif
+    endif
+    Exit
+  endif
+  bpRecord = bpNext
+  bpNext = bpNext + 1
+  if bpNext = 136
+    bpNext = 0
+  endif
+  // Keep the scan position and acknowledgment timing, skip clean records.
+  if bpScanned = 1 and bpDirty[bpRecord] = 0
+    Exit
+  endif
+  Call @BackupLocate
+  if bpPresent = 1
+    if bpDirty[bpRecord] = 1 or bpScanned = 0
+      Call @BackupReadPrimary
+  GLOBAL3 = bpFrame[0]
+  GLOBAL4 = bpFrame[1]
+  GLOBAL5 = bpFrame[2]
+  GLOBAL6 = bpFrame[3]
+  GLOBAL7 = bpFrame[4]
+  GLOBAL8 = bpFrame[5]
+  GLOBAL9 = bpFrame[6]
+  GLOBAL10 = bpFrame[7]
+  GLOBAL11 = bpFrame[8]
+  GLOBAL12 = bpFrame[9]
+  GLOBAL13 = bpFrame[10]
+  GLOBAL14 = bpFrame[11]
+  GLOBAL15 = bpFrame[12]
+  GLOBAL16 = bpFrame[13]
+  GLOBAL17 = bpFrame[14]
+  GLOBAL18 = bpFrame[15]
+      GLOBAL1 = bpRecord
+      bpDirty[bpRecord] = 0
+      bpWait = 0
+      bpPending = 2
+      GLOBAL0 = 2
+    endif
+  elseif bpScanned = 0
+    if bpTimeout = 1
+      bpReply = 4
+      Call @BackupReadReply
+    else
+      GLOBAL1 = bpRecord
+      bpWait = 0
+      bpPending = 1
+      GLOBAL0 = 1
+    endif
+  endif
+  if bpNext = 0
+    bpScanned = 1
+  endif
+@End
+
+@BackupLocate
+  if bpRecord < 8
+    bpSlot = bpRecord
+    bpPresent = sceneExists[bpSlot]
+  elseif bpRecord < 72
+    bpSlot = bpRecord - 8
+    bpPresent = localHas1[bpSlot]
+  else
+    bpSlot = bpRecord - 72
+    bpPresent = localHas8[bpSlot]
+  endif
+  bpOffset = bpSlot * 15
+@End
+
+@BackupReadPrimary
+  for bpCell = 0 to 14
+    if bpRecord < 8
+      bpFrame[bpCell] = sceneSaved[bpOffset + bpCell]
+    elseif bpRecord < 72
+      bpFrame[bpCell] = localPreset1[bpOffset + bpCell]
+    else
+      bpFrame[bpCell] = localPreset8[bpOffset + bpCell]
+    endif
+  endfor
+  if bpRecord < 8
+    bpFrame[15] = filterScene[bpSlot]
+  elseif bpRecord < 72
+    bpFrame[15] = filterLocal1[bpSlot]
+  else
+    bpFrame[15] = filterLocal8[bpSlot]
+  endif
+@End
+
+@BackupReadReply
+  if bpRecord >= 0 and bpRecord < 136
+    // Never invent presets from a historic reference on absence or timeout.
+    if bpReply <> 3 or GLOBAL1 <> bpRecord
+      Exit
+    endif
+  endif
+  Call @BackupLocate
+  if bpPresent = 1
+    Exit
+  endif
+  bpFound = 0
+  if bpReply = 3
+  bpFrame[0] = GLOBAL3
+  bpFrame[1] = GLOBAL4
+  bpFrame[2] = GLOBAL5
+  bpFrame[3] = GLOBAL6
+  bpFrame[4] = GLOBAL7
+  bpFrame[5] = GLOBAL8
+  bpFrame[6] = GLOBAL9
+  bpFrame[7] = GLOBAL10
+  bpFrame[8] = GLOBAL11
+  bpFrame[9] = GLOBAL12
+  bpFrame[10] = GLOBAL13
+  bpFrame[11] = GLOBAL14
+  bpFrame[12] = GLOBAL15
+  bpFrame[13] = GLOBAL16
+  bpFrame[14] = GLOBAL17
+  bpFrame[15] = GLOBAL18
+    if bpRecord >= 0 and bpRecord < 136
+      for bpCell = 0 to 15
+        if bpFrame[bpCell] < -1 or bpFrame[bpCell] > 16383
+          Exit
+        endif
+        if bpCell <> 14 and bpFrame[bpCell] > 127
+          Exit
+        endif
+        if bpFrame[bpCell] >= 0
+          bpFound = 1
+        endif
+      endfor
+      if bpFound = 0
+        Exit
+      endif
+    endif
+    bpFound = 1
+  else
+    Exit
+  endif
+  if bpFound = 0
+    Exit
+  endif
+  for bpCell = 0 to 14
+    if bpRecord < 8
+      sceneSaved[bpOffset + bpCell] = bpFrame[bpCell]
+      sceneCurrent[bpOffset + bpCell] = bpFrame[bpCell]
+    elseif bpRecord < 72
+      localPreset1[bpOffset + bpCell] = bpFrame[bpCell]
+    else
+      localPreset8[bpOffset + bpCell] = bpFrame[bpCell]
+    endif
+  endfor
+  if bpRecord < 8
+    filterScene[bpSlot] = bpFrame[15]
+    sceneExists[bpSlot] = 1
+  elseif bpRecord < 72
+    filterLocal1[bpSlot] = bpFrame[15]
+    localHas1[bpSlot] = 1
+    if bpDirty[136] = bpSlot + 1
+      bpDirty[136] = 0
+      if pchActive = bpSlot and HostRunning = 0 and pchQueued < 0
+        sceneActive = 0
+        scenePch = pchActive
+        bpDirty[136] = -1
+        Call @CaptureRecallCurve
+        bpDirty[136] = 0
+        for sc = 0 to 14
+          if bpDirty[138 + sc] = 1
+            autoGoal[sc] = -1
+          endif
+        endfor
+        if GLOBAL96 <> bpDirty[137]
+          filterGoal = -1
+        endif
+        recallRatio = 1
+        Call @ApplyRecallCurve
+        Call @CommitStoppedLocal
+      endif
+    endif
+  else
+    filterLocal8[bpSlot] = bpFrame[15]
+    localHas8[bpSlot] = 1
+  endif
+  bpDirty[bpRecord] = 1
+  Log {PRESET restored}, bpRecord, {source reply}, bpReply
+  sceneCompareDirty = 1
+  Call @SendLocalPresetStatus
+@End
+
+
+
+// C03A: a confirmed load at STOP is not a pending QUEUE transition.
+// Commit known FX now, before a later STOP callback can clear fxTarget.
+// C03B: GLOBAL95=128+value denotes a committed stopped recall.
+// It survives STOP callbacks, but not a subsequent activation or manual ENC1.
+@CommitStoppedLocal
+  autoPch = -1
+  autoLast = -1
+  if filterGoal >= 0 and filterRecallGesture = GLOBAL96 and GLOBAL95 >= 0 and GLOBAL95 <= 127
+    GLOBAL95 = GLOBAL95 + 128
+  endif
+  for fxOutIndex = 0 to 7
+    if autoGoal[fxOutIndex] >= 0
+      fxValue[fxOutIndex] = fxTarget[fxOutIndex]
+      Call @SendFXValue
+    endif
+  endfor
+  if autoGoal[14] >= 0
+    Call @YellowMixOutput
+  endif
+@End
+
+// C04B: rebase only the still-owned destinations; slot 15 is the progress origin,
+// outside the 15 musical slots. Do not recapture saved goals or LIVE masks.
+@RebaseAutoCurve
+  autoOrigin[15] = autoPosition
+  if filterRecallGesture = GLOBAL96 and filterGoal >= 0
+    filterOrigin = GLOBAL94
+  endif
+  for autoIndex = 0 to 7
+    if autoGoal[autoIndex] >= 0
+      autoOrigin[autoIndex] = fxSent[autoIndex]
+    endif
+  endfor
+  if autoGoal[14] >= 0
+    autoOrigin[14] = Round (mix * 16383)
+  endif
+@End
+
+// Freeze only the abandoned automatic curve, never a manual gesture/recall.
+@CancelAutoCurve
+  if autoPch >= 0 and autoPch <> autoOverride
+    for autoIndex = 0 to 7
+      if autoGoal[autoIndex] >= 0 and fxGesture[autoIndex] = 0
+        fxValue[autoIndex] = fxSent[autoIndex]
+        fxTarget[autoIndex] = fxSent[autoIndex]
+        fxArmed[autoIndex] = 0
+      endif
+    endfor
+    if autoGoal[14] >= 0
+      target = mix
+      direction = 0
+      synced = 0
+    endif
+    if filterGoal >= 0 and filterRecallGesture = GLOBAL96 and GLOBAL95 < 128
+      GLOBAL95 = -1
+    endif
+    FillArray autoGoal, -1, 15
+  endif
+  autoPch = -1
+  autoLast = -1
+@End
+
+// C05: freeze at the last applied value, not the physical target. Rebase FADER1
+// on the next actual move so release of MAJ cannot replay a stale curve.
+@MajFreezeMoves
+  for fxI = 0 to 7
+    if fxGesture[fxI] = 1
+      fxTarget[fxI] = fxSent[fxI]
+      fxValue[fxI] = fxSent[fxI]
+      fxArmed[fxI] = 0
+      fxGesture[fxI] = 0
+    endif
+  endfor
+  if morphMix = 1
+    if filterRecallGesture = -1 and filterMorphGesture = GLOBAL96 and GLOBAL95 >= 0 and GLOBAL95 < 128
+      GLOBAL95 = -1
+    endif
+    sceneMixRamp = -1
+    morphMix = 0
+    target = mix
+    direction = 0
+    synced = 0
+  elseif sceneMixRamp < 0 and direction <> 0
+    target = mix
+    direction = 0
+    synced = 0
+  endif
+  morphRebase = 1
+@End

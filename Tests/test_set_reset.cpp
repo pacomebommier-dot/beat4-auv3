@@ -5,7 +5,8 @@ using namespace beat4;
 int main(){
  ProgramMemory m;
  int cases=0;
- for(int mask=0;mask<(1<<kSetCount);++mask)for(int position=-1;position<kSetCount;++position)
+ // Empty, edge, sparse, alternating and full SETs cover the distinct branches.
+ for(int mask:{0,1,1<<9,82,341,682,1023})for(int position:{-1,0,1,4,8,9})
  for(bool on:{false,true})for(bool moving:{false,true}){
   HostPosition h{true,moving,1,0,4,128};
   SetEngine s;

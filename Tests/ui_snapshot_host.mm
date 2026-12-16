@@ -671,7 +671,40 @@
   beat=8;tick();
   assert(unit.currentProgram==7 && [unit.transportSnapshot[@"selectedPC"] intValue]==-1);
   assert(messages.count>beforeRepeat && [messages[beforeRepeat][@"bytes"] isEqual:(@[@207,@7])]);
-  [@"PASS: 12 native UIKit renders, ACTIVE/SELECTED, grid colors, AUv3 MIDI anti-echo and Pitch Bend tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
+  // SON-004/PER-002: restore through the real AU, observe PC and no START.
+  moving=NO;beat=0;
+  Beat4AudioUnit *opening=[[Beat4AudioUnit alloc]initWithComponentDescription:desc options:0 error:&error];
+  assert(opening && !error);
+  opening.musicalContextBlock=unit.musicalContextBlock;
+  opening.transportStateBlock=unit.transportStateBlock;
+  NSMutableArray<NSData*> *openingOutput=[NSMutableArray new];
+  opening.MIDIOutputEventBlock=^OSStatus(AUEventSampleTime t,uint8_t cable,NSInteger length,const uint8_t *bytes){
+   (void)t;if(cable<2)[openingOutput addObject:[NSData dataWithBytes:bytes length:length]];return noErr;
+  };
+  assert([opening allocateRenderResourcesAndReturnError:&error]);auto openingRender=opening.internalRenderBlock;
+  void (^openingTick)(void)=^{float samples[256]={};AudioBufferList b{};b.mNumberBuffers=1;b.mBuffers[0]={2,sizeof(samples),samples};AudioTimeStamp t{};t.mFlags=kAudioTimeStampSampleTimeValid;AudioUnitRenderActionFlags f=0;assert(openingRender(&f,&t,128,0,&b,nullptr,nil)==noErr);};
+  for(BOOL setOn : {NO,YES})for(int kind=0;kind<3;++kind){
+   NSMutableArray *slots=[NSMutableArray new];for(int i=0;i<10;++i)[slots addObject:NSNull.null];
+   if(kind==0){slots[3]=@18;slots[8]=@5;}
+   NSDictionary *config=@{@"format":@"BEAT4_CONFIG",@"version":@2,@"set":@{@"slots":slots,@"on":@(setOn),@"cursor":@9,@"restart":@NO}};
+   NSMutableDictionary *saved=[NSMutableDictionary new];
+   saved[@"BEAT4ConfigurationJSON"]=[NSJSONSerialization dataWithJSONObject:config options:0 error:&error];
+   if(kind!=2)saved[@"BEAT4SavedActivePC"]=@22;
+   opening.fullStateForDocument=saved;
+   [openingOutput removeAllObjects];openingTick();
+   const int expected=kind==0?17:kind==1?22:0;
+   assert(opening.currentProgram==expected);
+   assert([opening.fullStateForDocument[@"BEAT4SavedActivePC"] intValue]==expected);
+   bool sawPC=false;
+   for(NSData *message in openingOutput){const auto *bytes=(const uint8_t*)message.bytes;
+    assert(!(message.length==3 && bytes[0]==0xBF && (bytes[1]==110||bytes[1]==111)));
+    if(message.length==2&&bytes[0]==0xCF){assert(bytes[1]==expected);sawPC=true;}
+   }
+   assert(sawPC);openingTick();assert(opening.currentProgram==expected);
+   [opening selectProgram:7];openingTick();assert(opening.currentProgram==7);
+  }
+  [opening deallocateRenderResources];
+  [@"PASS: native AU opening/restore, 12 UIKit renders, ACTIVE/SELECTED, MIDI anti-echo and tempo on simulated host\n" writeToFile:[directory stringByAppendingPathComponent:@"DONE.txt"] atomically:YES encoding:NSUTF8StringEncoding error:&error];
   assert(!error);[unit deallocateRenderResources];
  } @catch(NSException *exception){
   NSLog(@"R10 snapshot failure: %@",exception);abort();

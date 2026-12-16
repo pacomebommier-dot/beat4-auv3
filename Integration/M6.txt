@@ -1,0 +1,90 @@
+@OnLoad
+  SetShortName {Preset Backup}
+  SetTimerInterval 10
+  StartTimer
+@End
+
+@OnTimer
+  bpCommand = GLOBAL0
+  if bpCommand <> 1 and bpCommand <> 2
+    Exit
+  endif
+  bpRecord = GLOBAL1
+  if bpRecord < 0 or bpRecord > 135
+    Exit
+  endif
+  if bpCommand = 2
+  bpFrame[0] = GLOBAL3
+  bpFrame[1] = GLOBAL4
+  bpFrame[2] = GLOBAL5
+  bpFrame[3] = GLOBAL6
+  bpFrame[4] = GLOBAL7
+  bpFrame[5] = GLOBAL8
+  bpFrame[6] = GLOBAL9
+  bpFrame[7] = GLOBAL10
+  bpFrame[8] = GLOBAL11
+  bpFrame[9] = GLOBAL12
+  bpFrame[10] = GLOBAL13
+  bpFrame[11] = GLOBAL14
+  bpFrame[12] = GLOBAL15
+  bpFrame[13] = GLOBAL16
+  bpFrame[14] = GLOBAL17
+  bpFrame[15] = GLOBAL18
+    Call @BackupStore
+    bpPresent[bpRecord] = 1
+    GLOBAL0 = 5
+  else
+    bpKnown = 0
+    if Unassigned bpPresent
+      bpKnown = 0
+    else
+      bpKnown = bpPresent[bpRecord]
+    endif
+    if bpKnown = 1
+      Call @BackupRead
+  GLOBAL3 = bpFrame[0]
+  GLOBAL4 = bpFrame[1]
+  GLOBAL5 = bpFrame[2]
+  GLOBAL6 = bpFrame[3]
+  GLOBAL7 = bpFrame[4]
+  GLOBAL8 = bpFrame[5]
+  GLOBAL9 = bpFrame[6]
+  GLOBAL10 = bpFrame[7]
+  GLOBAL11 = bpFrame[8]
+  GLOBAL12 = bpFrame[9]
+  GLOBAL13 = bpFrame[10]
+  GLOBAL14 = bpFrame[11]
+  GLOBAL15 = bpFrame[12]
+  GLOBAL16 = bpFrame[13]
+  GLOBAL17 = bpFrame[14]
+  GLOBAL18 = bpFrame[15]
+      GLOBAL0 = 3
+    else
+      GLOBAL0 = 4
+    endif
+  endif
+@End
+
+@BackupStore
+  for bpCell = 0 to 15
+    if bpRecord < 8
+      bpGlobal[bpRecord * 16 + bpCell] = bpFrame[bpCell]
+    elseif bpRecord < 72
+      bpLocalOne[(bpRecord - 8) * 16 + bpCell] = bpFrame[bpCell]
+    else
+      bpLocalEight[(bpRecord - 72) * 16 + bpCell] = bpFrame[bpCell]
+    endif
+  endfor
+@End
+
+@BackupRead
+  for bpCell = 0 to 15
+    if bpRecord < 8
+      bpFrame[bpCell] = bpGlobal[bpRecord * 16 + bpCell]
+    elseif bpRecord < 72
+      bpFrame[bpCell] = bpLocalOne[(bpRecord - 8) * 16 + bpCell]
+    else
+      bpFrame[bpCell] = bpLocalEight[(bpRecord - 72) * 16 + bpCell]
+    endif
+  endfor
+@End

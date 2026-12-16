@@ -119,4 +119,15 @@ int main(){
  gap.enable(true,playing);auto stoppedGap=gap;
  gap.play(playing,m);assert(gap.program.selected==0&&gap.program.active==40);
  assert(stoppedGap.prepareStart({true,false,0,0,4,120},m).activated==0);
+
+ // SON-004: opening follows SET contents, independent of ON/cursor.
+ for(bool on:{false,true}) {
+  SetEngine open;open.assign(3,17);open.assign(8,4);open.on=on;open.cursor=8;
+  assert(open.openingSong(22)==17 && open.cursor==8 && open.on==on);
+  auto a=open.request(open.openingSong(22),RequestOrigin::Page,-1,{true,false,0,0,4,120},m);
+  assert(a.activated==17 && open.program.selected==-1);
+ }
+ assert(SetEngine{}.openingSong(22)==22);
+ assert(SetEngine{}.openingSong(-1)==0);
+ assert(SetEngine{}.openingSong(64)==0);
 }

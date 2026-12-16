@@ -64,6 +64,12 @@ struct SetEngine {
  int beforeCursor=-1,beforeActive=-1,beforeQueued=-1,beforeReached=-1;
  RequestOrigin beforeOrigin=RequestOrigin::None;
  int first() const noexcept {for(int i=0;i<kSetCount;++i)if(slots[i]>=0)return i;return -1;}
+ // Opening is a single recall, independent of SET ON, cursor and transport.
+ int openingSong(int savedPC) const noexcept {
+  const int index=first();
+  if(index>=0)return slots[index];
+  return savedPC>=0&&savedPC<64?savedPC:0;
+ }
  int last() const noexcept {for(int i=kSetCount-1;i>=0;--i)if(slots[i]>=0)return i;return -1;}
  void toggleFromXone() noexcept {enable(!on);}
  void assign(int index,int pc) noexcept {
