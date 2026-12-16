@@ -57,6 +57,7 @@ inline int redLedNote(bool moving,bool setOn) noexcept {
 struct SetEngine {
  ProgramEngine program;
  std::array<int,kSetCount> slots{{-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}};
+ bool firstPlayAtCursor=false;
  bool on=false,restartTerminal=false,advanceFromCursor=false;
  int cursor=-1,activePosition=-1,queuedPosition=-1,reachedPosition=-1;
  RequestOrigin origin=RequestOrigin::None;
@@ -77,12 +78,14 @@ struct SetEngine {
  }
  void enable(bool value,const HostPosition& = {}) noexcept {
   if(value&&!on){
-   const int playing=positionFor(program.active,activePosition);
+   const int playing=positionFor(program.active,cursor);
+   firstPlayAtCursor=playing<0;
    if(playing>=0){
     cursor=activePosition=reachedPosition=playing;
     restartTerminal=false;advanceFromCursor=true;
    }
   }
+  if(!value)firstPlayAtCursor=false;
   on=value&&first()>=0;
  }
  ProgramAction request(int pc,RequestOrigin source,int index,const HostPosition& h,const ProgramMemory& m) noexcept {
@@ -94,11 +97,23 @@ struct SetEngine {
  }
  ProgramAction pad(int index,const HostPosition& h,const ProgramMemory& m) noexcept {
   if(index<0||index>=kSetCount||slots[index]<0)return {};
-  cursor=index;restartTerminal=false;
+  firstPlayAtCursor=false;cursor=index;restartTerminal=false;
   return request(slots[index],RequestOrigin::Set,index,h,m);
+ }
+ ProgramAction prepareStart(const HostPosition& h,const ProgramMemory& m) noexcept {
+  if(h.moving||!on||first()<0)return {};
+  firstPlayAtCursor=false;
+  int i=positionFor(program.active,cursor);
+  if(i>=0){cursor=activePosition=reachedPosition=i;restartTerminal=false;return {};}
+  return pad(cursor>=0&&cursor<kSetCount&&slots[cursor]>=0?cursor:first(),h,m);
  }
  ProgramAction play(const HostPosition& h,const ProgramMemory& m) noexcept {
   if(!on||first()<0)return {};
+  if(firstPlayAtCursor){
+   firstPlayAtCursor=false;
+   int i=cursor>=0&&cursor<kSetCount&&slots[cursor]>=0?cursor:first();
+   return request(slots[i],RequestOrigin::Set,i,h,m);
+  }
   int base=!advanceFromCursor&&program.selected>=0&&origin==RequestOrigin::Set?queuedPosition:cursor;
   int next=-1;
   if(base<0 || restartTerminal || (base>=last()&&(base>=kSetCount||slots[base]<0)))next=first();
@@ -108,7 +123,7 @@ struct SetEngine {
  }
  void executed(ProgramAction a) noexcept {
   if(a.activated<0)return;
-  advanceFromCursor=false;
+  firstPlayAtCursor=false;advanceFromCursor=false;
   beforeCursor=cursor;beforeActive=activePosition;beforeQueued=queuedPosition;beforeOrigin=origin;beforeReached=reachedPosition;
   activePosition=origin==RequestOrigin::Set?queuedPosition:-1;
   if(activePosition>=0){if(!restartTerminal)cursor=activePosition;reachedPosition=activePosition;}
@@ -133,13 +148,13 @@ struct SetEngine {
  // Legacy persisted name: restartTerminal now means restart at the first filled
  // occurrence after any RESET, not just after reaching the terminal pad.
  void configure(const std::array<int,kSetCount>& assignments,bool enabled,int position,bool restart) noexcept {
-  slots=assignments;advanceFromCursor=false;
+  firstPlayAtCursor=false;slots=assignments;advanceFromCursor=false;
   cursor=first()<0?-1:(position==-1?-1:(position>=0&&position<kSetCount?position:first()));
   on=enabled&&first()>=0;restartTerminal=restart&&cursor>=0;
   activePosition=-1;reachedPosition=-1;
   // A queued SONG belongs to the old SET. Preserve its PC, not its old index.
   if(origin==RequestOrigin::Set){origin=RequestOrigin::External;queuedPosition=-1;}
  }
- void reset() noexcept {cursor=first();restartTerminal=cursor>=0;}
+ void reset() noexcept {firstPlayAtCursor=false;cursor=first();restartTerminal=cursor>=0;}
 };
 }

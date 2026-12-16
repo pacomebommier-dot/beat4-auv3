@@ -554,7 +554,11 @@ Snapshot load(const State& s) noexcept {
         auto playGesture=[&](bool longPress){
             if(!s->set.on){s->transportPulse.request(moving);return;}
             if(longPress){if(moving||s->transportPulse.awaitingTarget()==1){s->set.stop();s->transportPulse.receive(0xFC);}return;}
-            if(!moving){s->transportPulse.receive(0xFA);return;}
+            if(!moving){
+                auto start=s->set.prepareStart(position,s->memories);
+                if(start.activated>=0)apply(start);
+                s->transportPulse.receive(0xFA);return;
+            }
             apply(s->set.play(position,s->memories));
         };
         for(const AURenderEvent *e=events;e!=nullptr;e=e->head.next){
@@ -1395,3 +1399,4 @@ Snapshot load(const State& s) noexcept {
     }
 }
 @end
+

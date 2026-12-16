@@ -91,4 +91,27 @@ int main(){
  assert(gesture.event(true,2)==Gesture::None);gesture.cancel();
  assert(gesture.event(false,3)==Gesture::None);
  std::cout<<"SET cursor, duplicates, queue replacement, terminal/reset, gesture PASS\n";
+
+ // SET-009/010: a stopped start resumes a matching SONG; an outsider
+ // enters at the retained cursor, including the first PLAY while moving.
+ for(int cursor=0;cursor<9;cursor++){
+  SetEngine x;
+  for(int j=0;j<9;j++)x.assign(j,j+2);
+  x.cursor=cursor;x.program.active=40;
+  x.enable(true,playing);
+  assert(x.program.active==40&&x.program.selected<0&&x.cursor==cursor);
+  auto y=x;
+  auto recalled=y.prepareStart({true,false,0,0,4,120},m);
+  assert(recalled.activated==cursor+2&&y.cursor==cursor);
+  assert(y.prepareStart({true,false,0,0,4,120},m).activated<0);
+  x.play(playing,m);assert(x.program.active==40&&x.program.selected==cursor+2);
+  x.play(playing,m);assert(x.program.selected==(cursor==8?10:cursor+3));
+ }
+ SetEngine duplicate;
+ duplicate.assign(1,7);duplicate.assign(4,7);duplicate.cursor=4;
+ duplicate.program.active=7;duplicate.enable(true,playing);
+ assert(duplicate.cursor==4);
+ duplicate.enable(false,playing);duplicate.program.active=16;
+ assert(duplicate.prepareStart({true,false,0,0,4,120},m).activated<0);
+ std::cout<<"SET-009/010 stopped recall, repeat, duplicate and OFF PASS\n";
 }
