@@ -1,0 +1,25 @@
+name: Recovery R1 non-regression (no build)
+on:
+  push:
+    branches: ["fix/recovery-v1558-no-runtime-gate"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  historical-socle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: R1 motor stays identical to the last historical paired candidate
+        run: git diff --exit-code f2b283ec91c2594e6c0c94a1372b0c4794386862 HEAD -- Beat4AU Beat4App Beat4.xcodeproj DUCK Integration
+      - name: Verify IPA package checks
+        run: python3 Tests/test_ipa_package.py
+      - name: Portable historical regression suite
+        run: bash Tests/run.sh
+      - name: Portable sanitizers
+        env:
+          BEAT4_SANITIZE: '1'
+        run: bash Tests/run.sh
