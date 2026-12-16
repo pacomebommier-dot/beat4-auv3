@@ -114,4 +114,9 @@ int main(){
  duplicate.enable(false,playing);duplicate.program.active=16;
  assert(duplicate.prepareStart({true,false,0,0,4,120},m).activated<0);
  std::cout<<"SET-009/010 stopped recall, repeat, duplicate and OFF PASS\n";
+ // The saved cursor may point to a trailing empty slot.
+ SetEngine gap;gap.assign(0,0);gap.assign(8,5);gap.cursor=9;gap.program.active=40;
+ gap.enable(true,playing);auto stoppedGap=gap;
+ gap.play(playing,m);assert(gap.program.selected==0&&gap.program.active==40);
+ assert(stoppedGap.prepareStart({true,false,0,0,4,120},m).activated==0);
 }
