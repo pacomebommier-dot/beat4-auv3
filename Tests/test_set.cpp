@@ -119,4 +119,16 @@ int main(){
  gap.enable(true,playing);auto stoppedGap=gap;
  gap.play(playing,m);assert(gap.program.selected==0&&gap.program.active==40);
  assert(stoppedGap.prepareStart({true,false,0,0,4,120},m).activated==0);
+
+ for(bool on:{false,true})for(int pc=0;pc<64;++pc)for(int slot=0;slot<10;++slot){
+  SetEngine open;open.assign(slot,pc);
+  if(slot<9)open.assign(slot+1,(pc+1)%64);
+  open.on=on;open.cursor=9;open.program.selected=(pc+2)%64;
+  assert(open.openingSong((pc+3)%64)==pc);
+  assert(open.cursor==9&&open.on==on&&open.program.selected==(pc+2)%64);
+  auto action=open.request(open.openingSong(0),RequestOrigin::Page,-1,{true,false,0,0,4,120},m);
+  assert(action.activated==pc&&open.program.selected==-1&&open.cursor==9);
+ }
+ for(int pc=-1;pc<=64;++pc)assert(SetEngine{}.openingSong(pc)==(pc>=0&&pc<64?pc:0));
+ std::cout<<"SON-004 first populated slot and empty SET fallback PASS\n";
 }

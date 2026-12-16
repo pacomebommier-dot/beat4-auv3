@@ -82,7 +82,7 @@ struct State {
     std::atomic<int> numerator{4}, denominator{4}, mode{0};
     std::atomic<bool> transportValid{false}, musicalValid{false}, moving{false}, transportChanged{false};
     std::atomic<int> currentPG{-1};
-    std::atomic<bool> loadAcid{true};
+    std::atomic<int> openingFallback{0}; // -1 when consumed or superseded
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
     int koalaSent=-1,koalaProgram=-2,koalaStepsSent=-1;
@@ -682,6 +682,7 @@ Snapshot load(const State& s) noexcept {
                 s->journal.write(1,raw,0,beat);
                 // In1 retains Circuit's existing confirmation protocol. In2 is
                 // for independent controllers requesting a quantized recall.
+                if(e->MIDI.cable==1||raw>=64)s->openingFallback.store(-1);
                 if(e->MIDI.cable==1)apply(s->set.request(raw%64,beat4::RequestOrigin::External,-1,position,s->memories));
                 else if(raw>=64)apply(s->set.request(raw%64,beat4::RequestOrigin::CircuitQueued,-1,position,s->memories));
                 else {
@@ -694,7 +695,7 @@ Snapshot load(const State& s) noexcept {
         }
         previousActive=s->engine.active;
         const int local=s->localPC.exchange(-1);
-        if(local>=0){s->loadAcid.store(false);s->journal.write(2,local,1,beat);}
+        if(local>=0){s->openingFallback.store(-1);s->journal.write(2,local,1,beat);}
         if(local>=0)apply(s->set.request(local,beat4::RequestOrigin::Page,-1,position,s->memories));
         // Preserve FIFO order, including RESET followed by PLAY in one buffer.
         // RESET alone first executes any queue due exactly at this boundary.
@@ -705,7 +706,11 @@ Snapshot load(const State& s) noexcept {
             const auto command=s->commands[r];
             if(command.kind==1)s->set.enable(command.value!=0,position);
             else if(command.kind==2)s->set.assign(command.index,command.value);
-            else if(command.kind==3)apply(s->set.pad(command.index,position,s->memories));
+            else if(command.kind==3){
+                if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0)
+                    s->openingFallback.store(-1);
+                apply(s->set.pad(command.index,position,s->memories));
+            }
             else if(command.kind==4)playGesture(command.value!=0);
             else if(command.kind==5){apply(s->set.advance(position,s->memories));s->set.reset();}
             else if(command.kind==6){
@@ -725,8 +730,11 @@ Snapshot load(const State& s) noexcept {
             r=(r+1)%s->commands.size();
         }
         s->readCommand.store(r,std::memory_order_release);
-        if(position.valid&&midiOut&&s->loadAcid.exchange(false))
-            apply(s->set.request(0,beat4::RequestOrigin::Page,-1,position,s->memories));
+        if(position.valid&&midiOut&&s->openingFallback.load()>=0){
+            const int fallback=s->openingFallback.exchange(-1);
+            if(fallback>=0)
+                apply(s->set.request(s->set.openingSong(fallback),beat4::RequestOrigin::Page,-1,position,s->memories));
+        }
         apply(s->set.advance(position,s->memories));
         s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
         s->relayCanceled.store(s->relayDelivery.canceled);s->relayDropped.store(s->relayDelivery.dropped);
@@ -1121,6 +1129,12 @@ Snapshot load(const State& s) noexcept {
     @synchronized(self){
         NSMutableDictionary *state=[[super fullState] mutableCopy]?:[NSMutableDictionary new];
         if(_state){NSData *data=[self exportConfigurationData:nil];if(data){state[@"BEAT4ConfigurationJSON"]=data;state[@"BEAT4ConfigurationMode"]=@"replace";}}
+        if(_state){
+            int active=_state->currentPG.load();
+            const int pending=_state->openingFallback.load();
+            if(pending>=0)active=pending;
+            if(active>=0&&active<64)state[@"BEAT4SavedActivePC"]=@(active);
+        }
         if(_floorSessionID)state[@"BEAT4FloorSessionID"]=_floorSessionID;
         if(_kickSelection){
             if(_importedKickData)state[@"BEAT4KickWAV"]=_importedKickData;
@@ -1161,7 +1175,11 @@ Snapshot load(const State& s) noexcept {
             }
             if(![self applyConfiguration:config replaceSongs:[state[@"BEAT4ConfigurationMode"] isEqual:@"replace"] error:nil])return;
             _floorSessionID=[sessionID copy];
-            _state->loadAcid.store(true);
+            id savedPC=state[@"BEAT4SavedActivePC"];
+            int fallback=0;
+            if([savedPC isKindOfClass:NSNumber.class]&&[savedPC doubleValue]>=0&&[savedPC doubleValue]<64&&[savedPC doubleValue]==[savedPC intValue])
+                fallback=[savedPC intValue];
+            _state->openingFallback.store(fallback);
         }
         [super setFullState:state];
         if(_kickSelection){
