@@ -131,4 +131,18 @@ int main(){
  }
  for(int pc=-1;pc<=64;++pc)assert(SetEngine{}.openingSong(pc)==(pc>=0&&pc<64?pc:0));
  std::cout<<"SON-004 first populated slot and empty SET fallback PASS\n";
+
+ for(bool valid:{false,true})for(bool output:{false,true}){
+  HostPosition host{valid,false,0,0,4,120};SetEngine ui;std::atomic<int> pending{49};
+  int pc=takePageSelection(pending,host,output);
+  if(!valid||!output){
+   assert(pc==-1&&pending.load()==49);
+   pending.store(10);
+   host.valid=true;pc=takePageSelection(pending,host,true);
+   assert(pc==10);
+  }else assert(pc==49);
+  assert(ui.request(pc,RequestOrigin::Page,-1,host,m).activated==pc);
+  assert(takePageSelection(pending,host,true)==-1);
+ }
+ std::cout<<"STOP page selection retained, latest wins, no duplicate PASS\n";
 }

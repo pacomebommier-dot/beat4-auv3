@@ -82,6 +82,7 @@ struct State {
     std::atomic<int> numerator{4}, denominator{4}, mode{0};
     std::atomic<bool> transportValid{false}, musicalValid{false}, moving{false}, transportChanged{false};
     std::atomic<int> currentPG{-1};
+    int deferredPad=-1; // render thread only
     std::atomic<int> openingFallback{0}; // -1 when consumed or superseded
     std::array<std::atomic<int>,128> notes;
     std::array<std::atomic<int>,128> koalaSettings{};
@@ -694,9 +695,14 @@ Snapshot load(const State& s) noexcept {
             }
         }
         previousActive=s->engine.active;
-        const int local=s->localPC.exchange(-1);
-        if(local>=0){s->openingFallback.store(-1);s->journal.write(2,local,1,beat);}
+        const int local=beat4::takePageSelection(s->localPC,position,midiOut!=nil);
+        if(local>=0){s->deferredPad=-1;s->openingFallback.store(-1);s->journal.write(2,local,1,beat);}
         if(local>=0)apply(s->set.request(local,beat4::RequestOrigin::Page,-1,position,s->memories));
+        if(s->deferredPad>=0&&position.valid&&midiOut){
+            const int pad=s->deferredPad;
+            s->deferredPad=-1;
+            apply(s->set.pad(pad,position,s->memories));
+        }
         // Preserve FIFO order, including RESET followed by PLAY in one buffer.
         // RESET alone first executes any queue due exactly at this boundary.
         uint64_t appliedConfiguration=0;
@@ -707,13 +713,23 @@ Snapshot load(const State& s) noexcept {
             if(command.kind==1)s->set.enable(command.value!=0,position);
             else if(command.kind==2)s->set.assign(command.index,command.value);
             else if(command.kind==3){
-                if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0)
+                if(command.index>=0&&command.index<beat4::kSetCount&&s->set.slots[command.index]>=0){
                     s->openingFallback.store(-1);
+                    if(!moving&&(!position.valid||!midiOut)){
+                        s->localPC.exchange(-1);
+                        s->deferredPad=command.index;
+                        s->set.cursor=command.index;
+                        s->set.restartTerminal=false;
+                        r=(r+1)%s->commands.size();
+                        continue;
+                    }
+                }
                 apply(s->set.pad(command.index,position,s->memories));
             }
             else if(command.kind==4)playGesture(command.value!=0);
             else if(command.kind==5){apply(s->set.advance(position,s->memories));s->set.reset();}
             else if(command.kind==6){
+                s->deferredPad=-1;
                 apply(s->set.advance(position,s->memories));
                 s->set.configure(command.slots,(command.value&1)!=0,command.index,(command.value&2)!=0);
                 appliedConfiguration=command.serial;

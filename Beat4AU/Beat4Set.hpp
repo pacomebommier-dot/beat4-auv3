@@ -1,5 +1,6 @@
 #pragma once
 #include "Beat4Program.hpp"
+#include <atomic>
 namespace beat4 {
 // XONE K2 documented integration: physical channel15 (index14), note12.
 // NoteOff and NoteOn velocity0 both terminate the held gesture.
@@ -19,6 +20,12 @@ inline int xoneRampActivation(int pc,int saved,int draft) noexcept {
  if(settings&1)return 0;
  const int bars=(settings>>1)-1;
  return ((pc+1)<<6)|(((bars<0?4:bars)+1)<<1)|1;
+}
+// Do not consume a page selection on a stopped buffer that cannot deliver it.
+// Leave the UI mailbox writable so another tap always replaces the previous one.
+inline int takePageSelection(std::atomic<int>& pending,const HostPosition& h,bool output) noexcept {
+ if(!h.moving&&(!h.valid||!output))return -1;
+ return pending.exchange(-1);
 }
 enum class RequestOrigin { None, Set, Page, External, CircuitQueued };
 enum class Gesture { None, Short, Long };
