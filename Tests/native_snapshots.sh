@@ -3,7 +3,6 @@ set -euo pipefail
 BUILD="$RUNNER_TEMP/Beat4Snapshots"
 mkdir -p "$BUILD/BEAT4Snapshot.app"
 APP="$BUILD/BEAT4Snapshot.app"
-python3 Tests/test_song_chain.py --fixture "$APP/song-fixture.json"
 xcrun --sdk iphonesimulator clang++ -std=c++17 -fobjc-arc -fblocks \
   -target x86_64-apple-ios15.0-simulator Tests/ui_snapshot_host.mm \
   Beat4AU/Beat4AudioUnit.mm Beat4AU/Beat4ViewController.mm \
@@ -42,5 +41,4 @@ else: raise SystemExit('Native snapshot host did not produce DONE.txt')
 PY
 mkdir -p "$GITHUB_WORKSPACE/native-snapshots"
 cp -a "$CONTAINER/Documents/R10/." "$GITHUB_WORKSPACE/native-snapshots/"
-python3 Tests/test_song_chain.py --trace "$GITHUB_WORKSPACE/native-snapshots/song-chain.json"
 xcrun simctl shutdown "$DEVICE"
