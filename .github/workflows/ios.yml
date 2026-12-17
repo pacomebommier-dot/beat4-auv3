@@ -41,6 +41,12 @@ jobs:
         run: |
           clang++ -std=c++17 -fobjc-arc Tests/test_config.mm -framework Foundation -o "$RUNNER_TEMP/test_config"
           "$RUNNER_TEMP/test_config"
+      - name: Native Circuit SONG and preset chain
+        run: |
+          python3 Tests/test_song_chain.py --fixture "$RUNNER_TEMP/song-fixture.json"
+          clang++ -std=c++17 -fobjc-arc -fblocks Tests/test_song_chain.mm Beat4AU/Beat4AudioUnit.mm -framework Foundation -framework AVFoundation -framework AudioToolbox -o "$RUNNER_TEMP/song-chain"
+          "$RUNNER_TEMP/song-chain" "$RUNNER_TEMP/song-fixture.json" "$RUNNER_TEMP"
+          python3 Tests/test_song_chain.py --trace "$RUNNER_TEMP/song-chain.json"
       - name: Show build environment
         run: xcodebuild -version
       - name: Compile unsigned BEAT4 container and extension
