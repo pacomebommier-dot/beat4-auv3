@@ -1,0 +1,19 @@
+@OnMidiInput
+  if MIDIByte1 = 250 or MIDIByte1 = 251 or MIDIByte1 = 252
+    SendMIDIThru
+    Exit
+  endif
+  if MIDICommand = 192 and MIDIChannel = 15
+    SendMIDIThru
+    Exit
+  endif
+  if MIDICommand <> 176
+    Exit
+  endif
+  if MIDIByte2 = 0 or MIDIByte2 = 32 or MIDIByte2 >= 120
+    Exit
+  endif
+  SendMIDICC 8, 0, MIDIChannel
+  SendMIDICC 8, 1, MIDIByte2
+  SendMIDICC 8, 2, MIDIByte3
+@End

@@ -117,6 +117,8 @@ class Mozaic:
                 continue
             if lower == 'exit': return True
             if lower.startswith('call '): self.call(line[5:])
+            elif lower == 'sendmidithru':
+                self.output.append(('thru', self.v['midibyte1'], self.v['midibyte2'], self.v['midibyte3']))
             elif lower.startswith('fillarray '):
                 name, value, count = [x.strip() for x in line[10:].split(',')]
                 for index in range(int(self.expr(count))): self.a[name.lower()][index] = self.expr(value)
@@ -144,5 +146,5 @@ class Mozaic:
         return False
 
     def midi(self, command, channel, data1, data2=0):
-        self.v.update(midicommand=command, midichannel=channel, midibyte2=data1, midibyte3=data2)
+        self.v.update(midicommand=command, midichannel=channel, midibyte1=command+channel, midibyte2=data1, midibyte3=data2)
         self.call('OnMidiInput')
