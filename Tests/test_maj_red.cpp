@@ -35,10 +35,16 @@ int main() {
     assert(!beat4::xoneRampPress(0x90,26,127));
     assert(beat4::xoneRampActivation(7,0,0)==0);
     assert(beat4::xoneRampActivation(7,64,0)==((8<<6)|11));
-    assert(beat4::xoneRampActivation(7,9,0)==0);
+    assert(beat4::xoneRampActivation(7,9,0)==((8<<6)|8));
+    for(int bars=0;bars<=20;++bars){
+        const int saved=((bars+1)<<1)|1;
+        const int off=beat4::xoneRampActivation(0,saved,0);
+        assert(off==(64|(saved-1)));
+        assert(beat4::xoneRampActivation(0,saved,off)==(64|saved));
+    }
     const int enabled=beat4::xoneRampActivation(7,10,0);
     assert(enabled==((8<<6)|11));
-    assert(beat4::xoneRampActivation(7,10,enabled)==0);
+    assert(beat4::xoneRampActivation(7,10,enabled)==((8<<6)|10));
     assert(beat4::xoneRampActivation(7,12,0)==((8<<6)|13));
     assert(beat4::xoneRampActivation(7,10,(8<<6)|4)==((8<<6)|5));
     assert(beat4::xoneRampActivation(7,10,(9<<6)|5)==enabled);

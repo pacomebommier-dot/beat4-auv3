@@ -651,7 +651,8 @@ Snapshot load(const State& s) noexcept {
                 if(next && ramp.compare_exchange_strong(draft,next)){
                     loadRampDraft();
                     s->revision.fetch_add(1);
-                    if(moving)
+                    if(!(next&1))s->engine.stopTempo();
+                    else if(moving)
                         apply(s->engine.applyTempo(position,s->memories,((next&63)>>1)-1));
                 }
                 continue;
@@ -811,7 +812,7 @@ Snapshot load(const State& s) noexcept {
         }
         if(midiOut){
             const int active=s->engine.active;
-            const bool showRamp=active>=0&&s->xoneRampDraft(active,s->draftRamps[active].load())!=0;
+            const bool showRamp=active>=0 && (s->xoneRampDraft(active,s->draftRamps[active].load())&1)!=0;
             if(s->xoneRampShown!=showRamp){
                 const uint8_t bytes[3]={static_cast<uint8_t>(showRamp?0x9E:0x8E),
                     beat4::xoneRampAmberNote,static_cast<uint8_t>(showRamp?127:0)};

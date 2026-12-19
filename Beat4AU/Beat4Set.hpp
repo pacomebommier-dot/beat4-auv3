@@ -16,7 +16,7 @@ inline bool xoneRampPress(uint8_t status,uint8_t note,uint8_t velocity) noexcept
 inline int xoneRampActivation(int pc,int saved,int draft) noexcept {
  if(pc<0||saved==0)return 0;
  const int settings=((draft>>6)-1==pc)?(draft&63):(saved&63);
- if(settings&1)return 0;
+ if(settings&1)return ((pc+1)<<6)|(settings&62);
  const int bars=(settings>>1)-1;
  return ((pc+1)<<6)|(((bars<0?4:bars)+1)<<1)|1;
 }
