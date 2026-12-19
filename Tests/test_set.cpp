@@ -3,6 +3,29 @@
 #include <iostream>
 using namespace beat4;
 int main(){
+ {
+  ProgramMemory mem;mem.bpm[0]=120;mem.bpm[1]=135;mem.bpm[2]=142;
+  HostPosition pos{true,false,0,0,4,120};
+  SetEngine seq;seq.assign(0,0);seq.assign(1,1);seq.assign(2,2);seq.enable(true,pos);
+  assert(seq.pad(0,pos,mem).tempo==120);
+  assert(seq.pad(1,pos,mem).tempo==0);
+  assert(seq.confirm(0,pos,mem).tempo==0);
+  pos.moving=true;seq.advance(pos,mem);seq.pad(1,pos,mem);
+  pos.beat=pos.barStart=4;
+  auto held=seq.advance(pos,mem);
+  assert(held.activated==1 && held.sendPC && !shouldEmitTempo(held,120));
+  assert(mem.bpm[1]==135 && !seq.program.tempoRamping());
+  int next=xoneRampActivation(1,10,0);
+  assert(seq.program.applyTempo(pos,mem,((next&63)>>1)-1).tempo==120);
+  pos.beat=pos.barStart=12;assert(seq.advance(pos,mem).tempo==130.3125);
+  pos.beat=pos.barStart=20;assert(seq.advance(pos,mem).tempo==135);
+  pos.bpm=135;mem.rampBars[2]=4;
+  seq.pad(2,pos,mem);pos.beat=pos.barStart=24;
+  assert(seq.advance(pos,mem).tempo==135 && seq.program.tempoRamping());
+  seq.pad(0,pos,mem);pos.beat=pos.barStart=28;
+  assert(seq.advance(pos,mem).tempo==0 && !seq.program.tempoRamping());
+  seq.enable(false,pos);assert(seq.confirm(1,pos,mem).tempo==135);
+ }
  ProgramMemory m; m.bpm[3]=117;m.rampBars[3]=4; HostPosition h{true,false,0,0,4,128};
  SetEngine s; s.assign(1,3);s.assign(3,7);s.assign(5,3);s.assign(6,9);s.enable(true,h);
  auto a=s.play(h,m);assert(a.activated==3 && a.tempo==117 && s.cursor==1);

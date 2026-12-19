@@ -98,8 +98,9 @@ struct SetEngine {
   if(pc<0||pc>=64)return {};
   advanceFromCursor=false;origin=source;queuedPosition=source==RequestOrigin::Set?index:-1;
   const bool repeatFromPage=source==RequestOrigin::Page&&!on&&pc==program.active;
+  const bool hadSong=program.active>=0;
   auto a=program.request(pc,source!=RequestOrigin::CircuitQueued,source==RequestOrigin::CircuitQueued,h,m,source==RequestOrigin::Set||repeatFromPage);
-  executed(a);return a;
+  executed(a,m,hadSong);return a;
  }
  ProgramAction pad(int index,const HostPosition& h,const ProgramMemory& m) noexcept {
   if(index<0||index>=kSetCount||slots[index]<0)return {};
@@ -127,8 +128,14 @@ struct SetEngine {
   restartTerminal=false;
   return request(slots[next],RequestOrigin::Set,next,h,m);
  }
- void executed(ProgramAction a) noexcept {
+ void executed(ProgramAction& a,const ProgramMemory& m,bool hadSong) noexcept {
   if(a.activated<0)return;
+  // Keep the host BPM on SET transitions with destination RAMPE OFF.
+  // Leave the stored BPM available for a later XONE ramp.
+  if(on && hadSong && m.rampBars[a.activated]<0){
+   program.stopTempo();
+   a.tempo=0;
+  }
   firstPlayAtCursor=false;advanceFromCursor=false;
   beforeCursor=cursor;beforeActive=activePosition;beforeQueued=queuedPosition;beforeOrigin=origin;beforeReached=reachedPosition;
   activePosition=origin==RequestOrigin::Set?queuedPosition:-1;
@@ -136,7 +143,8 @@ struct SetEngine {
   queuedPosition=-1;origin=RequestOrigin::None;
  }
  ProgramAction advance(const HostPosition& h,const ProgramMemory& m) noexcept {
-  auto a=program.advance(h,m);executed(a);
+  const bool hadSong=program.active>=0;
+  auto a=program.advance(h,m);executed(a,m,hadSong);
   if(program.selected<0){queuedPosition=-1;origin=RequestOrigin::None;}
   return a;
  }
@@ -144,7 +152,8 @@ struct SetEngine {
  ProgramAction confirm(int pc,const HostPosition& h,const ProgramMemory& m) noexcept {
   const bool matching=program.selected==pc;
   if(!matching){origin=RequestOrigin::External;queuedPosition=-1;}
-  auto a=program.request(pc,false,false,h,m);executed(a);return a;
+  const bool hadSong=program.active>=0;
+  auto a=program.request(pc,false,false,h,m);executed(a,m,hadSong);return a;
  }
  void outputFailed(int previous,int requested) noexcept {
   reachedPosition=beforeReached;cursor=beforeCursor;activePosition=beforeActive;queuedPosition=beforeQueued;origin=beforeOrigin;
