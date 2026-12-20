@@ -649,14 +649,23 @@ Snapshot load(const State& s) noexcept {
             }
             if(e->MIDI.length==3){
                 const auto* d=e->MIDI.data;
-                if(s->layer.toggle(d[0],d[1],d[2])){
+                const bool previousLayer=s->layer.on;
+                double keyTime=s->gestureClock;
+                if(validTime && sampleRate>0 && e->head.eventSampleTime>=sampleTime){
+                    const double offset=double(e->head.eventSampleTime)-double(sampleTime);
+                    if(offset<frameCount)keyTime+=offset/sampleRate;
+                }
+                if(s->layer.toggle(d[0],d[1],d[2],keyTime)){
+                    if(previousLayer!=s->layer.on){
+                        s->xoneSet.cancel();
+                        s->xone.cancel();
+                    }
                     publishLayer();
-                    s->xoneSet.cancel();
-                    s->xone.cancel();
                     continue;
                 }
                 bool down=false;
                 if(beat4::xonePlayEvent(d[0],d[1],d[2],down)){
+                    if(down && s->layer.redHeld)continue;
                     if(s->layer.directRed(down))playGesture(false);
                 }
                 if(s->layer.on && (d[0]==0x9E||d[0]==0x8E||d[0]==0xBE))continue;

@@ -11,10 +11,20 @@ struct YellowLayer {
   const uint8_t bytes[3]={0xe9,89,static_cast<uint8_t>(on?96:32)};
   if(send(bytes)){published=int(on);sentAt=now;}
  }
- bool toggle(unsigned status,unsigned note,unsigned value) noexcept {
+ bool startedOn=false;
+ double pressedAt=0;
+ bool toggle(unsigned status,unsigned note,unsigned value,double now) noexcept {
   if(note!=15 || (status!=0x9e && status!=0x8e))return false;
   const bool down=status==0x9e && value>0;
-  if(down&&!held)on=!on;
+  if(down==held)return true; // duplicate press or orphan release
+  if(down){
+   startedOn=on;
+   pressedAt=now;
+   on=true;
+  }else{
+   // 200 ms belongs to the momentary case. Allow sub-sample clock roundoff.
+   on=!startedOn && now>=pressedAt && now-pressedAt+1e-7<0.200;
+  }
   held=down;
   return true;
  }
