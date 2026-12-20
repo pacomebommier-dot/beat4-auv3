@@ -95,8 +95,7 @@ struct State {
         const int generation=((koalaSettings[pc].load()>>11)+1)&127;
         koalaSettings[pc].store((generation<<11)|(octave<<8)
             |((rack==NSNotFound?0:static_cast<int>(rack))<<5)
-            |([song[@"scaleMode"] isEqual:@"maj"]?16:0)
-            |(beat4::validSub(note)?note:12));
+            |beat4::koalaScale(song!=nil,note,[song[@"scaleMode"] isEqual:@"maj"]));
     }
     std::array<std::atomic<double>,128> tempos;
     std::atomic<float> kickLevel{0.60f}, sidechainDepth{0.f};

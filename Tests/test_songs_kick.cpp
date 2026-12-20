@@ -6,6 +6,12 @@
 #include <iostream>
 int main(){
     using namespace beat4;
+    for (bool major : {false,true}) {
+        assert(koalaScale(false,-1,major)==12);
+        assert(koalaScale(true,-1,major)==0);
+        for(int sub=0;sub<12;++sub)
+            assert(koalaScale(true,sub,major)==sub+(major?16:0));
+    }
     std::array<Song,128> songs{};
     songs[6] = {"DARK ROOM",128,5};
     songs[7] = {"HYPNOTIC",124,7};

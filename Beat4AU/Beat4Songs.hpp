@@ -19,6 +19,11 @@ constexpr double kTempoMin = 20, kTempoMax = 240;
 inline bool validProgram(int pg) noexcept {return pg >= 0 && pg < kNumberOfPrograms;}
 inline bool validBPM(double bpm) noexcept {return std::isfinite(bpm) && bpm >= 20 && bpm <= 240;}
 inline bool validSub(int pitchClass) noexcept {return pitchClass >= 0 && pitchClass < 12;}
+// Wire value only. A missing song stays inactive; SUB and kick tuning stay untouched.
+inline int koalaScale(bool present, int sub, bool major) noexcept {
+    if (!present) return 12;
+    return validSub(sub) ? sub + (major ? 16 : 0) : 0;
+}
 inline const char* noteName(int pitchClass) noexcept {
     static constexpr const char* names[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     return validSub(pitchClass) ? names[pitchClass] : "--";
