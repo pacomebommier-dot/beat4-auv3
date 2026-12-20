@@ -216,9 +216,9 @@ bool stereoFloat(AVAudioFormat *format) {
                 const auto &head = event->head;
                 if (head.eventType == AURenderEventMIDI && event->MIDI.length == 3) {
                     const auto *data = event->MIDI.data;
-                    unit->_layer.toggle(data[0],data[1],data[2]);
+                    unit->_layer.receive(data[0],data[1],data[2]);
                     const auto control = beat4::kickControl(data[0], data[1], data[2]);
-                    if (!unit->_layer.on && control.target == beat4::KickControlTarget::Sidechain) {
+                    if (unit->_layer.enabled() && control.target == beat4::KickControlTarget::Sidechain) {
                         depth = control.apply(depth);
                         unit->_depth.store(depth, std::memory_order_relaxed);
                     }

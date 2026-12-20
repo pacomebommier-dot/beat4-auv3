@@ -4,6 +4,15 @@
 int main(){
  using namespace beat4;
  YellowLayer y;
+ int count=0;
+ auto send=[&](const uint8_t* d){++count;assert(d[0]==0xe9&&d[1]==89&&d[2]==(y.on?96:32));return true;};
+ y.publish(0,send);y.publish(.12,send);assert(count==1);
+ y.publish(.125,send);assert(count==2);
+ y.toggle(0x9e,15,127);
+ y.publish(.126,[](const uint8_t*){return false;});
+ y.publish(.127,send);assert(count==3);
+ y.toggle(0x8e,15,0);y.toggle(0x9e,15,127);y.toggle(0x8e,15,0);
+ y.publish(.128,send);assert(count==4);
  assert(!y.toggle(0x9d,15,127));
  y.toggle(0x9e,15,127);y.toggle(0x9e,15,127);
  assert(y.on&&y.directRed(true)&&!y.directRed(true));

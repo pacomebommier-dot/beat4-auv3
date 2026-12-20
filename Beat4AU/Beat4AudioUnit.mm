@@ -390,7 +390,10 @@ Snapshot load(const State& s) noexcept {
     _state->set.queuedPosition=-1;_state->set.origin=beat4::RequestOrigin::None;
     _state->xone.cancel();
     _state->xoneSet.cancel();
-    _state->layer={};
+    // Render resource changes preserve the live selection. New instances start OFF.
+    _state->layer.held=false;
+    _state->layer.redHeld=false;
+    _state->layer.published=-1;
     _state->xoneRedShown=-2;
     _state->xoneRampShown=-1;
     _state->kickResetFlashUntil.fill(0);
@@ -555,6 +558,11 @@ Snapshot load(const State& s) noexcept {
             if(!midiOut && beat4::shouldEmitTempo(a,s->lastTempoSent))return false;
             return true;
         };
+        auto publishLayer=[&](){
+            if(midiOut)s->layer.publish(s->gestureClock,[&](const uint8_t *bytes){
+                return midiOut(sampleTime,4,3,bytes)==noErr;
+            });
+        };
         auto playGesture=[&](bool longPress){
             if(s->layer.on){
                 if(!transportOK)return;
@@ -643,6 +651,7 @@ Snapshot load(const State& s) noexcept {
             if(e->MIDI.length==3){
                 const auto* d=e->MIDI.data;
                 if(s->layer.toggle(d[0],d[1],d[2])){
+                    publishLayer();
                     s->xoneSet.cancel();
                     s->xone.cancel();
                     continue;
@@ -769,6 +778,7 @@ Snapshot load(const State& s) noexcept {
                 s->relayLastOrigin=s->relayClock.origin;s->relayLastBeat=beat;
             }
         }
+        publishLayer();
         s->gestureClock+=sampleRate>0?frameCount/sampleRate:0;
         s->incidentClock.store(s->gestureClock);
         const int presetActive=s->engine.active;

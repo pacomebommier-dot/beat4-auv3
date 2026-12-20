@@ -1,22 +1,16 @@
 #pragma once
 namespace beat4 {
+// Wait for an authoritative state before accepting XONE gestures.
 struct YellowLayer {
- bool on=false, held=false, redHeld=false;
- bool toggle(unsigned status,unsigned note,unsigned value) noexcept {
-  if(note!=15 || (status!=0x9e && status!=0x8e))return false;
-  const bool down=status==0x9e && value>0;
-  if(down&&!held)on=!on;
-  held=down;
-  return true;
+ bool on=false, ready=false;
+ void receive(unsigned status,unsigned key,unsigned value) noexcept {
+  if(status==0xe9 && key==89 && (value==32||value==96)){
+   ready=true;
+   on=value==96;
+  }
+  // An edge may precede its routed state. Never infer the layer from it.
+  if(status==0x9e && key==15 && value>0 && !on)ready=false;
  }
- bool directRed(bool down) noexcept {
-  const bool fire=on&&down&&!redHeld;
-  redHeld=down;
-  return fire;
- }
- template<class Engine,class Action>
- void protectTempo(Engine& engine,Action& action) const noexcept {
-  if(on && action.newCycle){engine.stopTempo();action.tempo=0;}
- }
+ bool enabled() const noexcept {return ready&&!on;}
 };
 }

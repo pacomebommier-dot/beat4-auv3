@@ -1,5 +1,5 @@
-# DUCK 0.1.4
-En mode YELLOW (note 15), ENC3 et TOP3 sont neutralisés. Le traitement audio reste celui de la version 0.1.2.
+# DUCK 0.1.5
+Relier Preset Song State de BEAT 0.5.47 à DUCK. BEAT diffuse le layer sur le canal 10. Les commandes XONE restent suspendues avant le premier état valide.
 
 AUv3 stéréo pour le BUS FINAL de BEAT4. Entrées Mix, Kick, Aux 1 et Aux 2. Les deux Aux sont facultatives et rejoignent Mix avant l’atténuation. Le signal Kick pilote l’atténuation et rejoint la sortie une seule fois. Pas de contrôle des faders de la session.
 
