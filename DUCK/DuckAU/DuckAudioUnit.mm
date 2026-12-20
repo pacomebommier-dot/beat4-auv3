@@ -1,3 +1,4 @@
+#include "YellowLayer.hpp"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudioKit/CoreAudioKit.h>
 #include <array>
@@ -35,6 +36,7 @@ bool stereoFloat(AVAudioFormat *format) {
     NSArray<AVAudioPCMBuffer *> *_scratch;
     AUHostTransportStateBlock _transport;
     AUParameterTree *_parameters;
+    beat4::YellowLayer _layer;
     std::atomic<float> _depth, _reduction, _kickPeak;
     duck::Render _render;
 }
@@ -106,6 +108,7 @@ bool stereoFloat(AVAudioFormat *format) {
         }
     }
     if (![super allocateRenderResourcesAndReturnError:error]) return NO;
+    _layer = {};
     NSMutableArray<AVAudioPCMBuffer *> *scratch = [NSMutableArray new];
     for (NSUInteger i = 0; i < _inputs.count; ++i) {
         AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:_output.format frameCapacity:self.maximumFramesToRender];
@@ -213,8 +216,9 @@ bool stereoFloat(AVAudioFormat *format) {
                 const auto &head = event->head;
                 if (head.eventType == AURenderEventMIDI && event->MIDI.length == 3) {
                     const auto *data = event->MIDI.data;
+                    unit->_layer.toggle(data[0],data[1],data[2]);
                     const auto control = beat4::kickControl(data[0], data[1], data[2]);
-                    if (control.target == beat4::KickControlTarget::Sidechain) {
+                    if (!unit->_layer.on && control.target == beat4::KickControlTarget::Sidechain) {
                         depth = control.apply(depth);
                         unit->_depth.store(depth, std::memory_order_relaxed);
                     }

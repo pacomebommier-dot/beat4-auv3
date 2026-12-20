@@ -1,3 +1,4 @@
+#include "YellowLayer.hpp"
 #import "Beat4AudioUnit.h"
 #import <AVFoundation/AVFoundation.h>
 #import <mach/mach_time.h>
@@ -140,6 +141,7 @@ struct State {
     std::atomic<int> setActive{-1},setQueued{-1},setReached{-1},setCursor{-1};
     beat4::PressRelease xone;
     beat4::XoneSetGesture xoneSet;
+    beat4::YellowLayer layer;
     int xoneRedShown=-2;
     int presetActiveSent=-2, presetQueuedSent=-2;
     double presetStateSentAt=-1;
@@ -388,6 +390,7 @@ Snapshot load(const State& s) noexcept {
     _state->set.queuedPosition=-1;_state->set.origin=beat4::RequestOrigin::None;
     _state->xone.cancel();
     _state->xoneSet.cancel();
+    _state->layer={};
     _state->xoneRedShown=-2;
     _state->xoneRampShown=-1;
     _state->kickResetFlashUntil.fill(0);
@@ -514,6 +517,7 @@ Snapshot load(const State& s) noexcept {
         };
         int previousActive=s->engine.active;
         auto apply=[&](beat4::ProgramAction a){
+            s->layer.protectTempo(s->engine,a);
             if(a.sendPC){
                 if(!midiOut){midiFailure(a.activated,1);s->set.outputFailed(previousActive,a.activated);return false;}
                 // Immediate PC at our boundary, avoiding a second native Circuit queue.
@@ -552,6 +556,12 @@ Snapshot load(const State& s) noexcept {
             return true;
         };
         auto playGesture=[&](bool longPress){
+            if(s->layer.on){
+                if(!transportOK)return;
+                if(moving)s->set.stop();
+                s->transportPulse.receive(moving?0xFC:0xFA);
+                return;
+            }
             if(!s->set.on){s->transportPulse.request(moving);return;}
             if(longPress){if(moving||s->transportPulse.awaitingTarget()==1){s->set.stop();s->transportPulse.receive(0xFC);}return;}
             if(!moving){
@@ -631,6 +641,17 @@ Snapshot load(const State& s) noexcept {
                 continue;
             }
             if(e->MIDI.length==3){
+                const auto* d=e->MIDI.data;
+                if(s->layer.toggle(d[0],d[1],d[2])){
+                    s->xoneSet.cancel();
+                    s->xone.cancel();
+                    continue;
+                }
+                bool down=false;
+                if(beat4::xonePlayEvent(d[0],d[1],d[2],down)){
+                    if(s->layer.directRed(down))playGesture(false);
+                }
+                if(s->layer.on && (d[0]==0x9E||d[0]==0x8E||d[0]==0xBE))continue;
                 const auto control=beat4::kickControl(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2]);
                 if(control.target!=beat4::KickControlTarget::None){
                     const bool volume=control.target==beat4::KickControlTarget::Volume;
@@ -797,7 +818,7 @@ Snapshot load(const State& s) noexcept {
         if(packed!=s->setPublished.exchange(packed)||cursorChanged)s->revision.fetch_add(1);
         if(appliedConfiguration)s->appliedConfiguration.store(appliedConfiguration,std::memory_order_release);
         if(midiOut && transportOK){
-            const int led=beat4::redLedNote(moving,s->set.on);
+            const int led=beat4::redLedNote(moving,s->layer.on || s->set.on);
             if(led!=s->xoneRedShown){
                 auto sendRedLed=[&](uint8_t status,uint8_t note){
                     const uint8_t bytes[3]={status,note,static_cast<uint8_t>(status==0x9E?127:0)};
@@ -812,14 +833,14 @@ Snapshot load(const State& s) noexcept {
         }
         if(midiOut){
             const int active=s->engine.active;
-            const bool showRamp=active>=0 && (s->xoneRampDraft(active,s->draftRamps[active].load())&1)!=0;
+            const bool showRamp=!s->layer.on && active>=0 && (s->xoneRampDraft(active,s->draftRamps[active].load())&1)!=0;
             if(s->xoneRampShown!=showRamp){
                 const uint8_t bytes[3]={static_cast<uint8_t>(showRamp?0x9E:0x8E),
                     beat4::xoneRampAmberNote,static_cast<uint8_t>(showRamp?127:0)};
                 if(midiOut(sampleTime,3,3,bytes)==noErr)s->xoneRampShown=showRamp;
             }
             for(std::size_t i=0;i<s->kickResetLED.size();++i){
-                const bool show=s->gestureClock<s->kickResetFlashUntil[i];
+                const bool show=!s->layer.on && s->gestureClock<s->kickResetFlashUntil[i];
                 if(show!=s->kickResetLED[i]){
                     const uint8_t bytes[3]={static_cast<uint8_t>(show?0x9E:0x8E),
                         static_cast<uint8_t>(53+i),static_cast<uint8_t>(show?127:0)};
