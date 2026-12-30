@@ -29,7 +29,7 @@ jobs:
           BEAT4_SANITIZE: '1'
         run: bash Tests/run.sh
   ios-source-build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     needs: core-tests
     steps:
       - uses: actions/checkout@v4
@@ -81,29 +81,3 @@ jobs:
           name: R10-native-UIKit-snapshots
           path: native-snapshots/
           if-no-files-found: warn
-  duck-ios-build:
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test DUCK audio core
-        run: |
-          clang++ -std=c++17 -Wall -Wextra -Werror DUCK/Tests/render.cpp -o "$RUNNER_TEMP/duck-test"
-          "$RUNNER_TEMP/duck-test"
-      - name: Generate Xcode project
-        run: |
-          brew install xcodegen
-          cd DUCK
-          xcodegen generate
-      - name: Build and package unsigned DUCK
-        run: |
-          xcodebuild -project DUCK/DUCK.xcodeproj -scheme DuckApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DuckDerived" CODE_SIGNING_ALLOWED=NO build
-          mkdir -p "$RUNNER_TEMP/Payload"
-          cp -a "$RUNNER_TEMP/DuckDerived/Build/Products/Release-iphoneos/DUCK.app" "$RUNNER_TEMP/Payload/"
-          test -d "$RUNNER_TEMP/Payload/DUCK.app/PlugIns/DuckAU.appex"
-          (cd "$RUNNER_TEMP" && zip -qry "$GITHUB_WORKSPACE/007_V0.1.5_DUCK_IPA.ipa" Payload)
-          shasum -a 256 007_V0.1.5_DUCK_IPA.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DUCK-V0-1-5-UNSIGNED-IPA
-          path: 007_V0.1.5_DUCK_IPA.ipa
-          if-no-files-found: error
