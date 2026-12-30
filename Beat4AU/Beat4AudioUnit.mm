@@ -1,4 +1,4 @@
-#include "YellowLayer.hpp"
+#include "DJLive.hpp"
 #import "Beat4AudioUnit.h"
 #import <AVFoundation/AVFoundation.h>
 #import <mach/mach_time.h>
@@ -141,6 +141,7 @@ struct State {
     beat4::PressRelease xone;
     beat4::XoneSetGesture xoneSet;
     beat4::YellowLayer layer;
+    beat4::DJLive dj;
     int xoneRedShown=-2;
     int presetActiveSent=-2, presetQueuedSent=-2;
     double presetStateSentAt=-1;
@@ -390,6 +391,7 @@ Snapshot load(const State& s) noexcept {
     _state->xone.cancel();
     _state->xoneSet.cancel();
     // Render resource changes preserve the live selection. New instances start OFF.
+    _state->dj={};
     _state->layer.held=false;
     _state->layer.redHeld=false;
     _state->layer.published=-1;
@@ -477,6 +479,9 @@ Snapshot load(const State& s) noexcept {
             beatsPerBar>0 && beatsPerBar<=128 && denominator>0 && denominator<=128;
         const bool moving=transportOK && (flags & AUHostTransportStateMoving);
         s->transportPulse.observe(transportOK,moving);
+        const bool startLayer=s->layer.on;
+        s->dj.observe(transportOK,moving,startLayer);
+        s->dj.finish(s->layer);
         const bool changed=transportOK && (flags & AUHostTransportStateChanged);
         const auto mode=memory->observe({transportOK,musicalOK,moving,changed,beat,sample});
         const bool positionOK=transportOK && musicalOK && std::isfinite(beat) &&
@@ -562,10 +567,19 @@ Snapshot load(const State& s) noexcept {
                 return midiOut(sampleTime,4,3,bytes)==noErr;
             });
         };
+        auto zeroDJBus=[&](){
+            if(!midiOut)return false;
+            const uint8_t zero[3]={0xeb,0,0}, latch[3]={0xe9,88,0};
+            return midiOut(sampleTime,0,3,zero)==noErr && midiOut(sampleTime,4,3,latch)==noErr;
+        };
         auto playGesture=[&](bool longPress){
             if(s->layer.on){
                 if(!transportOK)return;
                 if(moving)s->set.stop();
+                else {
+                    if(!zeroDJBus())return;
+                    s->dj.startPending=true;
+                }
                 s->transportPulse.receive(moving?0xFC:0xFA);
                 return;
             }
@@ -641,8 +655,13 @@ Snapshot load(const State& s) noexcept {
                 const auto status=e->MIDI.data[0];
                 if(status==0xFA || status==0xFB || status==0xFC){
                     s->lastRealtime.store(status);
-                    if(status==0xFC)s->receivedStop.fetch_add(1);else s->receivedStart.fetch_add(1);
+                    if(status==0xFC){s->receivedStop.fetch_add(1);s->dj.startPending=false;}
+                    else s->receivedStart.fetch_add(1);
                     s->journal.write(8,status,0,beat);
+                }
+                if(s->layer.on&&!moving&&(status==0xFA||status==0xFB)){
+                    if(!zeroDJBus())continue;
+                    s->dj.startPending=true;
                 }
                 s->transportPulse.receive(e->MIDI.data[0]);
                 continue;
@@ -655,7 +674,7 @@ Snapshot load(const State& s) noexcept {
                     const double offset=double(e->head.eventSampleTime)-double(sampleTime);
                     if(offset<frameCount)keyTime+=offset/sampleRate;
                 }
-                if(s->layer.toggle(d[0],d[1],d[2],keyTime)){
+                if(s->dj.surface(s->layer,d[0],d[1],d[2],keyTime)){
                     if(previousLayer!=s->layer.on){
                         s->xoneSet.cancel();
                         s->xone.cancel();
@@ -666,7 +685,18 @@ Snapshot load(const State& s) noexcept {
                 bool down=false;
                 if(beat4::xonePlayEvent(d[0],d[1],d[2],down)){
                     if(down && s->layer.redHeld)continue;
-                    if(s->layer.directRed(down))playGesture(false);
+                    const bool fire=s->layer.directRed(down);
+                    if(s->layer.on){
+                        if(fire&&transportOK){
+                            if(!moving)playGesture(false);
+                            else {s->dj.redAt=keyTime;s->dj.stopHeld=true;}
+                        }
+                        if(!down){
+                            if(s->dj.due(keyTime)&&moving)playGesture(false);
+                            s->dj.stopHeld=false;
+                        }
+                        continue;
+                    }
                 }
                 if(s->layer.on && (d[0]==0x9E||d[0]==0x8E||d[0]==0xBE))continue;
                 const auto control=beat4::kickControl(e->MIDI.data[0],e->MIDI.data[1],e->MIDI.data[2]);
@@ -732,6 +762,7 @@ Snapshot load(const State& s) noexcept {
                 }
             }
         }
+        if(s->layer.on&&moving&&s->dj.due(s->gestureClock))playGesture(false);
         previousActive=s->engine.active;
         const int local=s->localPC.exchange(-1);
         if(local>=0){s->openingFallback.store(-1);s->journal.write(2,local,1,beat);}
@@ -773,6 +804,13 @@ Snapshot load(const State& s) noexcept {
             const int fallback=s->openingFallback.exchange(-1);
             if(fallback>=0)
                 apply(s->set.request(s->set.openingSong(fallback),beat4::RequestOrigin::Page,-1,position,s->memories));
+        }
+        if(s->dj.needSong&&moving){
+            if(zeroDJBus()&&position.valid){
+                s->openingFallback.store(-1);
+                const auto djAction=s->dj.launch(s->set,position,s->memories);
+                if(djAction.activated==51 && apply(djAction))s->dj.needSong=false;
+            }
         }
         apply(s->set.advance(position,s->memories));
         s->relayDelivery.flush(position,sampleRate>0?frameCount/sampleRate:0,sendRelay);
